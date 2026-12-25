@@ -11,10 +11,10 @@ package com.airplay.streamer.engine
  * (drop immediately to a lower value, creep up slowly) so jitter doesn't leak into the
  * timeline but real drift in either direction is tracked.
  */
-class CaptureTimeline(val sampleRate: Int = 44100) {
+class CaptureTimeline(val sampleRate: Int = 44100, private val parent: CaptureTimeline? = null) {
     @Volatile private var offsetNanos = Double.NaN
 
-    val isStarted: Boolean get() = !offsetNanos.isNaN()
+    val isStarted: Boolean get() = parent?.isStarted ?: !offsetNanos.isNaN()
 
     /** Record that [totalFrames] frames had been captured when a read returned at [nowNanos]. */
     fun onFramesCaptured(totalFrames: Long, nowNanos: Long) {
@@ -35,10 +35,14 @@ class CaptureTimeline(val sampleRate: Int = 44100) {
         return ((nowNanos - expected) * sampleRate / 1e9).toLong()
     }
 
-    fun captureNanosOf(frame: Long): Long = (offsetNanos + frame * 1e9 / sampleRate).toLong()
+    fun captureNanosOf(frame: Long): Long =
+        parent?.captureNanosOf(frame * parent.sampleRate / sampleRate - CdConverter.DELAY)
+            ?: (offsetNanos + frame * 1e9 / sampleRate).toLong()
 
     /** Fractional frame index captured at [nanos]. */
-    fun frameAt(nanos: Long): Long = ((nanos - offsetNanos) * sampleRate / 1e9).toLong()
+    fun frameAt(nanos: Long): Long =
+        parent?.let { (it.frameAt(nanos) + CdConverter.DELAY) * sampleRate / it.sampleRate }
+            ?: ((nanos - offsetNanos) * sampleRate / 1e9).toLong()
 
     companion object {
         private const val RISE_ALPHA = 0.002

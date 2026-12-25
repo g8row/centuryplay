@@ -2,6 +2,8 @@ package com.airplay.streamer.raop
 
 import com.airplay.streamer.engine.AudioPacket
 import com.airplay.streamer.engine.AudioSink
+import com.airplay.streamer.engine.PacketStats
+import com.airplay.streamer.engine.AudioBitrate
 import com.airplay.streamer.engine.SinkError
 import com.airplay.streamer.engine.SinkException
 import com.airplay.streamer.engine.StreamContext
@@ -85,18 +87,14 @@ class RaopSink(
     private val backlog = arrayOfNulls<ByteArray>(BACKLOG)
 
     // Encryption
-    private val encryptionTypes = RaopCapabilities.encryptionTypes(txt).ifEmpty { setOf(0, 1) }
-    // Kodi's libshairplay advertises et=0,1 but only sets up its RTP receiver when ANNOUNCE
-    // carries rsaaeskey/aesiv; without them it drops the connection at SETUP (issue #12).
-    private val isShairplay = (txt["am"] ?: "").let { it.startsWith("Kodi") || it.startsWith("Xbmc") }
-    private val useRsa = 1 in encryptionTypes && (0 !in encryptionTypes || isShairplay)
-    private val mfiAuthUpfront = 4 in encryptionTypes && (txt["am"] ?: "").startsWith("AirPort")
+    private val encryptionTypes = RaopCapabilities.encryptionTypes(txt)
+    private val useRsa = RaopCapabilities.supportsRsa(txt)
     private var aesKey: ByteArray? = null
     private var aesIv: ByteArray? = null
     private var aesCipher: Cipher? = null
 
     private val codecs = txt["cn"]?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.toSet()
-    val useAlac: Boolean = !(preferPcm && (codecs == null || 0 in codecs)) && (codecs == null || 1 in codecs)
+    override val useAlac: Boolean = !(preferPcm && (codecs == null || 0 in codecs)) && (codecs == null || 1 in codecs)
 
     private val metadataTypes = txt["md"]?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.toSet() ?: emptySet()
     private var lastMetadata: TrackMetadata? = null
@@ -105,7 +103,7 @@ class RaopSink(
     // Stats
     private val packetsSent = AtomicLong()
     private val packetsResent = AtomicLong()
-    private val bytesSent = AtomicLong()
+    private val bitrate = AudioBitrate()
     private var receiverLatency: Int? = null
 
     override fun connect(context: StreamContext) {
@@ -117,7 +115,6 @@ class RaopSink(
                 "OPTIONS", "*", mapOf("Apple-Challenge" to Base64.getEncoder().withoutPadding().encodeToString(Random.nextBytes(16)))
             )
             checkAuth(options)
-            if (mfiAuthUpfront) authSetup()
 
             audioSocket = DatagramSocket()
             controlSocket = DatagramSocket()
@@ -125,8 +122,8 @@ class RaopSink(
             startTimingResponder()
 
             var announce = rtsp.request("ANNOUNCE", uri(), mapOf("Content-Type" to "application/sdp"), buildSdp().toByteArray(Charsets.UTF_8))
-            if (announce.code == 403 && 4 in encryptionTypes && !mfiAuthUpfront) {
-                // Some et=4 receivers (Denon, per OwnTone raop.c) refuse ANNOUNCE until auth-setup.
+            if (announce.code == 403 && 4 in encryptionTypes) {
+                // Some et=4 receivers refuse ANNOUNCE until auth-setup.
                 authSetup()
                 announce = rtsp.request("ANNOUNCE", uri(), mapOf("Content-Type" to "application/sdp"), buildSdp().toByteArray(Charsets.UTF_8))
             }
@@ -255,9 +252,10 @@ class RaopSink(
         firstPacket = false
         backlog[seq and (BACKLOG - 1)] = rtpPacket
         try {
-            audioSocket?.send(DatagramPacket(rtpPacket, rtpPacket.size, address, serverAudioPort))
+            val socket = audioSocket ?: return
+            socket.send(DatagramPacket(rtpPacket, rtpPacket.size, address, serverAudioPort))
             packetsSent.incrementAndGet()
-            bytesSent.addAndGet(rtpPacket.size.toLong())
+            bitrate.record(payload.size)
         } catch (e: Exception) {
             if (running) LogServer.d(TAG, "audio send failed: ${e.message}")
         }
@@ -480,9 +478,9 @@ class RaopSink(
         runCatching { timingSocket?.close() }
     }
 
-    override fun stats(): String {
+    override fun stats(): PacketStats {
         val codec = if (useAlac) (if (context.alacEncoder.isNative) "ALAC" else "ALAC(raw)") else "PCM"
-        return "$codec · ${packetsSent.get()} pkts · ${packetsResent.get()} resent"
+        return PacketStats(codec, wireFormat, packetsSent.get(), packetsResent.get(), bitrate.sampleKbps())
     }
 
     companion object {

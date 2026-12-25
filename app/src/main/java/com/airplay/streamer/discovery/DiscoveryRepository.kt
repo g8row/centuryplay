@@ -90,8 +90,7 @@ class DiscoveryRepository private constructor(context: Context) {
         synchronized(this) {
             observerCount++
             if (isDebuggable) discoveredMap[emulatorTestDevice.identity] = emulatorTestDevice
-            // Emit cached devices immediately so the UI never starts empty.
-            updateList()
+            // StateFlow already replays the published list. Don't expose pending RAOP records.
             registerNetworkCallback()
             val stale = discoveryJob != null &&
                 (discoveredMap.isEmpty() || System.currentTimeMillis() - startedAt > STALE_AFTER_MS)
@@ -126,7 +125,9 @@ class DiscoveryRepository private constructor(context: Context) {
                     if (current == network) current = null
                     repositoryScope.launch {
                         synchronized(this@DiscoveryRepository) {
-                            discoveredMap.clear(); updateList()
+                            discoveredMap.clear()
+                            _devices.value = emptyList()
+                            restartLocked("wi-fi lost")
                         }
                     }
                 }
@@ -172,12 +173,13 @@ class DiscoveryRepository private constructor(context: Context) {
             }
         }
         discoveryJob = repositoryScope.launch {
+            val publication = DiscoveryPublication(this) { _devices.value = it }
             try {
                 nsdDiscovery.devices().collect { list ->
                     discoveredMap.clear()
                     if (isDebuggable) discoveredMap[emulatorTestDevice.identity] = emulatorTestDevice
                     list.forEach { discoveredMap[it.identity] = it }
-                    updateList()
+                    publication.update(discoveredMap.values.toList())
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -191,7 +193,7 @@ class DiscoveryRepository private constructor(context: Context) {
                             is DiscoveryEvent.DeviceLost -> discoveredMap.remove(event.device.identity)
                             else -> {}
                         }
-                        updateList()
+                        publication.update(discoveredMap.values.toList())
                     }
                 } catch (e2: kotlinx.coroutines.CancellationException) {
                     throw e2
@@ -221,15 +223,11 @@ class DiscoveryRepository private constructor(context: Context) {
         }
     }
 
-    private fun updateList() {
-        _devices.value = discoveredMap.values.toList()
-    }
-
     fun refresh() {
         synchronized(this) {
             Log.d(TAG, "Forcing discovery refresh")
             discoveredMap.clear()
-            updateList()
+            _devices.value = emptyList()
             discoveryJob?.cancel()
             discoveryJob = null
             runCatching { discovery.stop() }

@@ -1,7 +1,11 @@
 package com.airplay.streamer.airplay2
 
+import com.airplay.streamer.engine.PcmFormat
+import com.airplay.streamer.engine.AudioQuality
 import com.airplay.streamer.engine.AudioPacket
 import com.airplay.streamer.engine.AudioSink
+import com.airplay.streamer.engine.PacketStats
+import com.airplay.streamer.engine.AudioBitrate
 import com.airplay.streamer.engine.SinkError
 import com.airplay.streamer.engine.SinkException
 import com.airplay.streamer.engine.StreamContext
@@ -36,7 +40,7 @@ class AirPlay2Sink(
     override val displayName: String,
     @Suppress("unused") private val txt: Map<String, String>,
     private val senderName: String,
-    preferPcm: Boolean = false,
+    private val preferPcm: Boolean = false,
     private val identity: String = host,
     private val credentialStore: HapCredentialStore? = null,
     /** Blocks until the user enters the code shown on / set for the receiver; null = cancelled. */
@@ -48,13 +52,16 @@ class AirPlay2Sink(
      * that only follow PTP (shairport-sync AP2, likely Sonos: issue #3).
      */
     private val usePtp: Boolean = false,
+    private val quality: AudioQuality = AudioQuality.STANDARD,
+    private val hdContext: StreamContext? = null,
 ) : AudioSink {
 
     /**
-     * ALAC (ct=2, audioFormat 0x40000 = ALAC/44100/16/2) like OwnTone's airplay.c, which is
+     * ALAC (ct=2, 0x200000 for HD or 0x40000 for CD) like OwnTone's airplay.c, which is
      * known to work with Sonos/IKEA Symfonisk and HomePods; raw PCM (ct=1, 0x800) like pyatv.
      */
-    private val useAlac = !preferPcm
+    override var useAlac = !preferPcm
+        private set
 
     override val key: String = "ap2:$host:$port"
     override var listener: AudioSink.Listener? = null
@@ -65,6 +72,7 @@ class AirPlay2Sink(
     private val address: InetAddress = InetAddress.getByName(host)
 
     private lateinit var context: StreamContext
+    override val wireFormat get() = context.format
     private var eventChannel: AirPlay2EventChannel? = null
     private val timingServer = NtpTimingServer()
     private var controlSocket: DatagramSocket? = null
@@ -87,7 +95,12 @@ class AirPlay2Sink(
     private val backlog = arrayOfNulls<ByteArray>(BACKLOG)
 
     private val packetsSent = AtomicLong()
+    private val bitrate = AudioBitrate()
+    private val nonSilentSent = AtomicLong()
     private val packetsResent = AtomicLong()
+    @Volatile private var maxPacketBytes = 0
+    private val largeSent = AtomicLong()
+    private val largeResent = AtomicLong()
     // Diagnostics (issue #3: Sonos accepts the session but stays silent).
     private val resendRequests = AtomicLong()
     private val otherControl = java.util.concurrent.ConcurrentHashMap<Int, Int>()
@@ -111,29 +124,40 @@ class AirPlay2Sink(
 
             // GET /info before SETUP, as pyatv, OwnTone and Apple senders do; Macs don't answer
             // SETUP without it.
+            var mask: Int? = null
             runCatching { exchange("GET", "/info") }
                 .onSuccess {
                     LogServer.d(TAG, "GET /info -> ${it.statusCode}")
-                    runCatching { infoSummary(BinaryPlist.decode(it.body)) }.getOrNull()?.let { s -> LogServer.d(TAG, "info: $s") }
+                    if (it.statusCode == 200) runCatching { BinaryPlist.decode(it.body) }.getOrNull()?.let { info ->
+                        mask = BinaryPlist.realtimeFormats(info)
+                        LogServer.d(TAG, "info: ${infoSummary(info)}")
+                    }
                 }
                 .onFailure { LogServer.d(TAG, "GET /info failed: ${it.message}") }
 
+            val selected = RealtimePolicy.select(quality, mask, hdContext != null, preferPcm)
+                ?: throw SinkException(SinkError.UNSUPPORTED, "No compatible realtime audio format (mask=$mask)")
+            useAlac = selected != RealtimePolicy.PCM_CD
+            if (selected == PcmFormat.HD.alacId) this.context = checkNotNull(hdContext)
+            LogServer.d(TAG, "$displayName: realtime mask=$mask, selected=$selected ${wireFormat.label}, " +
+                "spf=${AudioPacket.FRAMES} (sender), latency=${this.context.latencyFrames * 1000 / this.context.sampleRate} ms (settings)")
             val eventPort = setupSession()
             eventChannel = AirPlay2EventChannel(host, eventPort, sharedKey).also {
                 if (!it.connectWithRetries()) LogServer.d(TAG, "Event channel failed to open (continuing)")
             }
             if (usePtp) {
                 // OwnTone's order for PTP sessions: RECORD → SETPEERS → SETUP (stream).
-                exchange("RECORD", sessionUri)
+                requireSuccess("RECORD", exchange("RECORD", sessionUri).statusCode)
                 setPeers()
                 setupStream(sharedKey)
                 audioSocket = DatagramSocket()
             } else {
                 setupStream(sharedKey)
                 audioSocket = DatagramSocket()
-                val nowFrame = if (context.timeline.isStarted) context.timeline.frameAt(NtpClock.nowNanos()) else 0L
+                val nowFrame = if (this.context.timeline.isStarted) this.context.timeline.frameAt(NtpClock.nowNanos()) else 0L
                 val firstFrame = (nowFrame / AudioPacket.FRAMES + 1) * AudioPacket.FRAMES
-                exchange("RECORD", sessionUri, mapOf("Range" to "npt=0-"))
+                val record = exchange("RECORD", sessionUri, mapOf("Range" to "npt=0-"))
+                requireSuccess("RECORD", record.statusCode)
                 exchange("FLUSH", sessionUri, mapOf("Range" to "npt=0-", "RTP-Info" to "seq=$seq;rtptime=${rtp(firstFrame)}"))
             }
 
@@ -225,6 +249,10 @@ class AirPlay2Sink(
         return HapPairing(connection).verify(creds)
     }
 
+    private fun requireSuccess(method: String, status: Int) {
+        if (status !in 200..299) throw SinkException(SinkError.PROTOCOL, "$method rejected: $status")
+    }
+
     private fun setupSession(): Int {
         val body = if (usePtp) ptpSessionBody() else BinaryPlist.encode(
             mapOf(
@@ -312,17 +340,17 @@ class AirPlay2Sink(
             mapOf(
                 "streams" to listOf(
                     mapOf(
-                        "audioFormat" to if (useAlac) 0x40000 else 0x800,
+                        "audioFormat" to if (useAlac) wireFormat.alacId else RealtimePolicy.PCM_CD,
                         "audioMode" to "default",
                         "controlPort" to controlSocket!!.localPort,
                         "ct" to if (useAlac) 2 else 1,
                         "isMedia" to true,
                         // Must cover our configured latency (settings allow up to 4 s).
-                        "latencyMax" to maxOf(88200L, context.latencyFrames + 11025L).toInt(),
-                        "latencyMin" to minOf(11025L, context.latencyFrames).toInt(),
+                        "latencyMax" to maxOf(2L * context.sampleRate, context.latencyFrames + context.sampleRate / 4).toInt(),
+                        "latencyMin" to minOf(context.sampleRate / 4L, context.latencyFrames).toInt(),
                         "shk" to shk,
                         "spf" to AudioPacket.FRAMES,
-                        "sr" to 44100,
+                        "sr" to context.sampleRate,
                         "type" to 0x60,
                         "supportsDynamicStreamID" to false,
                         "streamConnectionID" to (streamId.toLong() and 0xFFFFFFFFL),
@@ -336,6 +364,13 @@ class AirPlay2Sink(
         LogServer.d(TAG, "SETUP stream -> ${BinaryPlist.describe(streamDict)}")
         val stream = BinaryPlist.firstStream(streamDict)
             ?: throw SinkException(SinkError.PROTOCOL, "stream SETUP missing streams")
+        val accepted = BinaryPlist.int(stream, "audioFormat")
+        val rate = BinaryPlist.int(stream, "sr")
+        if ((accepted != null && accepted != (if (useAlac) wireFormat.alacId else RealtimePolicy.PCM_CD)) ||
+            (rate != null && rate != context.sampleRate) ||
+            (BinaryPlist.int(stream, "spf") ?: AudioPacket.FRAMES) != AudioPacket.FRAMES) {
+            throw SinkException(SinkError.PROTOCOL, "receiver selected a different audio format")
+        }
         dataPort = BinaryPlist.int(stream, "dataPort") ?: throw SinkException(SinkError.PROTOCOL, "missing dataPort")
         serverControlPort = BinaryPlist.int(stream, "controlPort") ?: 0
         audioCipher = Chacha20Poly1305(shk, shk)
@@ -365,10 +400,17 @@ class AirPlay2Sink(
         if (context.timeline.isStarted) {
             sendLagMs = (context.timeline.frameAt(NtpClock.nowNanos()) - packet.frameIndex) * 1000 / context.sampleRate
         }
+        if (out.size > maxPacketBytes) maxPacketBytes = out.size
         backlog[seq and (BACKLOG - 1)] = out
         try {
-            audioSocket?.send(DatagramPacket(out, out.size, address, dataPort))
+            val socket = audioSocket ?: return
+            socket.send(DatagramPacket(out, out.size, address, dataPort))
+            bitrate.record(payload.size)
             packetsSent.incrementAndGet()
+            if (out.size > IPV4_PAYLOAD) largeSent.incrementAndGet()
+            if (!packet.silent && nonSilentSent.incrementAndGet() == 1L) {
+                LogServer.d(TAG, "$displayName: first non-silent audio packet sent")
+            }
         } catch (e: Exception) {
             if (running) LogServer.d(TAG, "audio send failed: ${e.message}")
         }
@@ -437,7 +479,7 @@ class AirPlay2Sink(
         p[1] = 0xD4.toByte()
         p[2] = 0x00; p[3] = 0x07
         // Use a constant RTP gap: at exactly 250 ms the old fields were equal.
-        val (reference, future) = AirPlay2SyncTiming.referenceFrames(current, context.latencyFrames)
+        val (reference, future) = AirPlay2SyncTiming.referenceFrames(current, context.latencyFrames, context.sampleRate)
         RaopSink.putInt(p, 4, rtp(reference))
         NtpClock.writeNtpNanos(p, 8, now)
         RaopSink.putInt(p, 16, rtp(future))
@@ -489,7 +531,10 @@ class AirPlay2Sink(
                             RaopSink.putShort(resp, 2, s)
                             System.arraycopy(original, 0, resp, 4, original.size)
                             runCatching { sock.send(DatagramPacket(resp, resp.size, pkt.address, pkt.port)) }
-                            packetsResent.incrementAndGet()
+                                .onSuccess {
+                                    packetsResent.incrementAndGet()
+                                    if (original.size > IPV4_PAYLOAD) largeResent.incrementAndGet()
+                                }
                         }
                     }
                 } catch (_: Exception) {
@@ -504,10 +549,11 @@ class AirPlay2Sink(
     private var diagnosticsLogged = 0
 
     /** Summaries 4 s, 10 s and 30 s into the stream: shows whether the receiver syncs to us at all. */
-    private fun logDiagnostics() {
+    private fun logDiagnostics(final: Boolean = false) {
         val elapsed = System.currentTimeMillis() - streamingSince
         val due = longArrayOf(4_000, 10_000, 30_000)
-        if (diagnosticsLogged >= due.size || elapsed < due[diagnosticsLogged]) return
+        val next = due.getOrNull(diagnosticsLogged) ?: 30_000L * (diagnosticsLogged - due.size + 2)
+        if (!final && elapsed < next) return
         diagnosticsLogged++
         val other = otherControl.entries.joinToString { "0x%02X×%d".format(it.key, it.value) }.ifEmpty { "none" }
         val timing = if (usePtp) "${PtpMaster.summary()}${if (PtpMaster.boundStandardPorts) "" else " (ephemeral ports)"}"
@@ -515,14 +561,16 @@ class AirPlay2Sink(
                 (timingServer.firstFrom?.let { " (from $it)" } ?: " (none: receiver isn't using our NTP clock)")
         LogServer.d(
             TAG, "$displayName diag @${elapsed / 1000}s: $timing" +
-                ", resend requests=${resendRequests.get()}, other control=$other, audio pkts=${packetsSent.get()}" +
+                ", resend requests=${resendRequests.get()}, other control=$other, audio pkts=${packetsSent.get()}, non-silent=${nonSilentSent.get()}" +
+                ", spf=${AudioPacket.FRAMES}, max UDP=$maxPacketBytes B, resent=${packetsResent.get()}" +
+                ", over1472 sent=${largeSent.get()} resent=${largeResent.get()}" +
                 ", send lag=${sendLagMs} ms of ${context.latencyFrames * 1000 / context.sampleRate} ms latency" +
                 ", dataPort=$dataPort, controlPort=$serverControlPort"
         )
     }
 
     private fun infoSummary(info: com.dd.plist.NSDictionary): String {
-        val keys = listOf("model", "manufacturer", "sourceVersion", "features", "statusFlags", "PTPInfo", "protocolVersion", "sdk", "audioLatencies", "supportedFormats")
+        val keys = listOf("model", "manufacturer", "sourceVersion", "features", "statusFlags", "PTPInfo", "protocolVersion", "sdk", "audioLatencies", "audioFormats", "supportedFormats", "supportedAudioFormatsExtended")
         return keys.filter { info.containsKey(it) }.joinToString(", ") { "$it=${BinaryPlist.describe(info[it], 300)}" }
     }
 
@@ -557,7 +605,10 @@ class AirPlay2Sink(
         intentionalStop = true
         val wasRunning = running
         running = false
-        if (wasRunning) runCatching { exchange("TEARDOWN", sessionUri) }
+        if (wasRunning) {
+            logDiagnostics(final = true)
+            runCatching { exchange("TEARDOWN", sessionUri) }
+        }
         closeQuietly()
     }
 
@@ -572,7 +623,10 @@ class AirPlay2Sink(
         runCatching { connection.close() }
     }
 
-    override fun stats(): String = "AirPlay 2 ${if (useAlac) "ALAC" else "PCM"} · ${packetsSent.get()} pkts · ${packetsResent.get()} resent"
+    override fun stats(): PacketStats = PacketStats(
+        if (useAlac) "AirPlay 2 ALAC" else "AirPlay 2 PCM", wireFormat,
+        packetsSent.get(), packetsResent.get(), bitrate.sampleKbps()
+    )
 
     private fun exchange(
         method: String, uri: String, headers: Map<String, String> = emptyMap(),
@@ -583,6 +637,8 @@ class AirPlay2Sink(
 
     companion object {
         private const val TAG = "AirPlay2Sink"
+        // Diagnostic threshold for a 1500-byte IPv4 path, not an assumed receiver limit.
+        private const val IPV4_PAYLOAD = 1500 - 20 - 8
         private const val BACKLOG = 1024
         private const val FEEDBACK_INTERVAL_MS = 2000L
         private const val PROMPT_TIMEOUT_MS = 14_000L

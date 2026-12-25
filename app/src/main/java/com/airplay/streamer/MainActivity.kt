@@ -35,6 +35,8 @@ import com.airplay.streamer.shizuku.ShizukuManager
 import com.airplay.streamer.ui.MainViewModel
 import com.airplay.streamer.ui.SpeakerAdapter
 import com.airplay.streamer.ui.SpeakerRow
+import com.airplay.streamer.ui.formatSummary
+import com.airplay.streamer.ui.statusLabel
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.Prefs
 import com.google.android.material.color.DynamicColors
@@ -71,7 +73,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = Prefs(this)
-        if (prefs.debugLogServer || BuildConfig.DEBUG) LogServer.start()
+        if (prefs.debugLogServer || BuildConfig.DEBUG) LogServer.start(applicationContext)
         ShizukuManager.init(this)
 
         setupInsets()
@@ -160,7 +162,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSleepTimer() {
         val options = intArrayOf(15, 30, 45, 60, 90, 0)
-        val labels = options.map { if (it == 0) getString(R.string.sleep_timer_off) else "$it min" }.toTypedArray()
+        val labels = options.map { if (it == 0) getString(R.string.sleep_timer_off) else getString(R.string.duration_minutes, it) }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.sleep_timer)
             .setItems(labels) { _, i -> StreamController.setSleepTimer(this, options[i]) }
@@ -180,7 +182,7 @@ class MainActivity : AppCompatActivity() {
         val container = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input) }
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.pin_title, device.displayName.lowercase()))
-            .setMessage(if (macWithPassword(device)) R.string.pin_message_mac_password else R.string.pin_message)
+            .setMessage(R.string.pin_message)
             .setView(container)
             .setPositiveButton(R.string.ok) { _, _ -> StreamController.submitPin(device.identity, input.text.toString()) }
             .setNegativeButton(R.string.cancel) { _, _ -> StreamController.submitPin(device.identity, null) }
@@ -210,15 +212,29 @@ class MainActivity : AppCompatActivity() {
     private fun showSpeakerDetails(row: SpeakerRow) {
         val d = row.device
         val info = buildString {
-            appendLine("address: ${d.host}")
-            appendLine("airplay port: ${d.port}${d.raopPort?.let { " · raop port: $it" } ?: ""}")
-            appendLine("protocol: ${row.transport.name.lowercase()}")
-            SpeakerAdapter.prettyModel(d.features["am"] ?: d.features["model"])?.let { appendLine("model: $it") }
-            (d.features["am"] ?: d.features["model"])?.let { appendLine("model id: $it") }
-            d.features["srcvers"]?.let { appendLine("source version: $it") }
-            d.features["et"]?.let { appendLine("encryption: et=$it") }
-            d.features["cn"]?.let { appendLine("codecs: cn=$it") }
-            row.state?.let { appendLine(); appendLine("status: ${it.status.name.lowercase()}"); if (it.stats.isNotBlank()) appendLine(it.stats); it.message?.let { m -> appendLine(m) } }
+            appendLine(getString(R.string.info_address, d.host))
+            appendLine(getString(R.string.info_port, d.port))
+            d.raopPort?.let { appendLine(getString(R.string.info_raop, it)) }
+            val protocol = when (row.transport) {
+                Transport.AIRPLAY2 -> getString(R.string.protocol_airplay2)
+                Transport.RAOP -> "RAOP"
+                Transport.UNSUPPORTED -> getString(R.string.info_unsupported)
+            }
+            appendLine(getString(R.string.info_protocol, protocol))
+            val model = d.features["am"] ?: d.features["model"]
+            SpeakerAdapter.prettyModel(model)?.let { appendLine(getString(R.string.info_model, it)) }
+            model?.let { appendLine(getString(R.string.info_model_id, it)) }
+            d.features["srcvers"]?.let { appendLine(getString(R.string.info_version, it)) }
+            d.features["et"]?.let { appendLine(getString(R.string.info_encryption, it)) }
+            d.features["cn"]?.let { appendLine(getString(R.string.info_codecs, it)) }
+            row.state?.let { speaker ->
+                appendLine()
+                appendLine(getString(R.string.info_status, getString(speaker.statusLabel())))
+                speaker.formatSummary(this@MainActivity)?.let { appendLine(it) }
+                speaker.stats?.let {
+                    appendLine(getString(R.string.info_stats, it.codec, getString(it.format.labelRes), it.sent, it.resent))
+                }
+            }
         }
         val offsetLabel = TextView(this).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
@@ -290,16 +306,6 @@ class MainActivity : AppCompatActivity() {
         return group
     }
 
-    /**
-     * A Mac with "require password" on advertises flags bit 9 (one-time pairing required) and
-     * refuses transient pairing; it then wants that password, though a code briefly flashes.
-     */
-    private fun macWithPassword(device: AirPlayDevice): Boolean {
-        val model = device.features["model"] ?: device.features["am"] ?: ""
-        val flags = device.features["flags"]?.removePrefix("0x")?.toLongOrNull(16) ?: 0L
-        return model.startsWith("Mac") && (flags and 0x200L) != 0L
-    }
-
     private fun setupControls() {
         binding.settingsButton.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         binding.refreshButton.setOnClickListener {
@@ -308,7 +314,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.stopButton.setOnClickListener { StreamController.stopAll(this) }
         binding.timerButton.setOnClickListener { showSleepTimer() }
-        binding.playPauseButton.setOnClickListener { viewModel.togglePlayback() }
+        binding.playPauseButton.setOnClickListener { viewModel.setPlayback(!lastMedia.isPlaying) }
         binding.nextButton.setOnClickListener { viewModel.next() }
         binding.prevButton.setOnClickListener { viewModel.previous() }
         binding.groupVolumeSlider.addOnChangeListener { value, fromUser ->
@@ -341,7 +347,7 @@ class MainActivity : AppCompatActivity() {
                     renderSession(state.session)
                     val supported = state.rows.count { it.supported }
                     binding.statusText.text = when {
-                        state.session.isStreaming -> getString(R.string.status_playing_on, viewModel.playingNames())
+                        state.session.isStreaming -> streamStatus(viewModel.playingNames())
                         supported == 0 -> getString(R.string.status_searching)
                         supported == 1 -> getString(R.string.status_found_one)
                         else -> getString(R.string.status_found, supported)
@@ -392,6 +398,10 @@ class MainActivity : AppCompatActivity() {
      * whenever something plays (so you can see what you're about to send), and adds the
      * group volume, level meter and stop button while streaming.
      */
+    private fun streamStatus(names: String): String = getString(
+        if (lastMedia.isPlaying) R.string.status_playing_on else R.string.status_connected_to, names
+    )
+
     private fun renderBottomPanel() {
         val session = lastSession
         val streaming = session.capturing && session.speakers.isNotEmpty()
@@ -414,12 +424,13 @@ class MainActivity : AppCompatActivity() {
         if (!streaming) return
         val playing = session.speakers.filter { it.status == SpeakerStatus.PLAYING }
         val sleepAt = AudioCaptureService.sleepAt.value
-        binding.streamingStatusText.text = when {
-            playing.isEmpty() -> getString(R.string.connecting)
-            sleepAt > 0 -> getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() }) + " · " +
-                getString(R.string.sleep_timer_set, java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sleepAt)))
-            else -> getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() })
-        }
+        val status = if (playing.isEmpty()) getString(R.string.connecting)
+            else streamStatus(playing.joinToString(" + ") { it.name.lowercase() })
+        if (playing.isNotEmpty()) binding.statusText.text = status
+        binding.streamingStatusText.text = if (sleepAt > 0 && playing.isNotEmpty()) {
+            status + " · " + getString(R.string.sleep_timer_set,
+                java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sleepAt)))
+        } else status
         binding.timerButton.alpha = if (sleepAt > 0) 1f else 0.6f
         if (!groupDragging) binding.groupVolumeSlider.setValue((session.speakers.maxOfOrNull { it.volume } ?: 0f).coerceIn(0f, 1f))
         if (prefs.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -512,7 +523,7 @@ class MainActivity : AppCompatActivity() {
                 Setup.SHIZUKU_SETUP -> {
                     binding.setupButton.isEnabled = false
                     lifecycleScope.launch {
-                        val report = ShizukuManager.setupPermissions()
+                        val report = ShizukuManager.setupPermissions(this@MainActivity)
                         viewModel.refreshTracker()
                         // Local network may have just been granted: discovery started without it.
                         viewModel.refreshDiscovery()
@@ -579,7 +590,7 @@ class MainActivity : AppCompatActivity() {
         val port = raw.getInt("manual_device_port", 5000)
         viewModel.addManualSpeaker("$host:$port")
         raw.edit().putBoolean("manual_device_pending", false).apply()
-        Toast.makeText(this, "added $host:$port", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.added_device, host, port), Toast.LENGTH_SHORT).show()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

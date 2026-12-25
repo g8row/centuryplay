@@ -38,6 +38,13 @@ import com.airplay.streamer.MainActivity
 import com.airplay.streamer.R
 import com.airplay.streamer.discovery.AirPlayDevice
 import com.airplay.streamer.engine.AudioRecordSource
+import com.airplay.streamer.engine.CaptureMethod
+import com.airplay.streamer.engine.PcmFormat
+import com.airplay.streamer.engine.encoding
+import com.airplay.streamer.engine.startChecked
+import com.airplay.streamer.engine.AudioQuality
+import com.airplay.streamer.engine.SinkFactory
+import com.airplay.streamer.engine.Transport
 import com.airplay.streamer.engine.PcmSource
 import com.airplay.streamer.engine.SessionSettings
 import com.airplay.streamer.engine.SessionState
@@ -46,6 +53,7 @@ import com.airplay.streamer.engine.StreamPcmSource
 import com.airplay.streamer.engine.StreamSession
 import com.airplay.streamer.engine.TrackMetadata
 import com.airplay.streamer.shizuku.ShizukuManager
+import com.airplay.streamer.util.AppLanguage
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.Prefs
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -81,6 +89,8 @@ import java.io.ByteArrayOutputStream
  * through [StreamController].
  */
 class AudioCaptureService : Service() {
+    private val localized get() = AppLanguage.context(this)
+
 
     companion object {
         @Volatile private var shizukuAlertShown = false
@@ -155,6 +165,7 @@ class AudioCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        lastLocales = resources.configuration.locales
         prefs = Prefs(this)
         tracker = MediaInfoTracker(this)
         createChannels()
@@ -227,7 +238,7 @@ class AudioCaptureService : Service() {
                     mediaProjection = null
                     if (session != null && !reroutedCapture) {
                         endSession("capture permission was revoked")
-                        notifyAlert(getString(R.string.alert_capture_stopped))
+                        notifyAlert(localized.getString(R.string.alert_capture_stopped))
                     }
                 }
             }
@@ -248,7 +259,7 @@ class AudioCaptureService : Service() {
         scope.launch {
             try {
                 pendingConsentDevice = device
-                val s = startSession() ?: return@launch
+                val s = startSession(device) ?: return@launch
                 pendingConsentDevice = null
                 withContext(Dispatchers.Main) {
                     val viaPrefs = prefs.raw.getString("pair_with_code_next", null) == device.identity
@@ -278,13 +289,17 @@ class AudioCaptureService : Service() {
     private val startMutex = kotlinx.coroutines.sync.Mutex()
 
     /** Returns the running session, creating it (once, even under concurrent connects) if needed. */
-    private suspend fun startSession(): StreamSession? = startMutex.withLock { startSessionLocked() }
+    private suspend fun startSession(device: AirPlayDevice): StreamSession? = startMutex.withLock { startSessionLocked(device) }
 
-    private suspend fun startSessionLocked(): StreamSession? {
+    private suspend fun startSessionLocked(device: AirPlayDevice): StreamSession? {
         session?.let { return it }
         standbyJob?.cancel()
         stopJob?.join()
-        val source = openSource() ?: run {
+        val quality = prefs.audioQuality
+        val pcm = prefs.preferPcm
+        val tryHd = quality != AudioQuality.STANDARD && !pcm && Build.VERSION.SDK_INT >= 31 &&
+            SinkFactory.transportFor(device, true, prefs.transportOverride(device.identity)) == Transport.AIRPLAY2
+        val source = openSource(tryHd) ?: run {
             LogServer.log("No capture source available (need consent or Shizuku)")
             pendingConsentDevice?.let { device ->
                 // Shizuku capture failed and there's no projection yet: ask for consent
@@ -297,14 +312,16 @@ class AudioCaptureService : Service() {
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 }.isSuccess
-                if (!started) notifyAlert(getString(R.string.alert_need_consent))
-            } ?: notifyAlert(getString(R.string.alert_need_consent))
+                if (!started) notifyAlert(localized.getString(R.string.alert_need_consent))
+            } ?: notifyAlert(localized.getString(R.string.alert_need_consent))
             withContext(Dispatchers.Main) { stopSelfIfIdle() }
             return null
         }
         val settings = SessionSettings(
             latencyMs = prefs.latencyMs.coerceIn(150, 4000),
-            preferPcm = prefs.preferPcm,
+            quality = quality,
+            captureFormat = source.format,
+            preferPcm = pcm,
             preferAirPlay2 = prefs.preferAirPlay2,
             senderName = prefs.senderName,
             clockMode = prefs.clockMode,
@@ -322,7 +339,7 @@ class AudioCaptureService : Service() {
             mainHandler.post {
                 if (session === s) {
                     endSession("speakers unreachable")
-                    notifyAlert(getString(R.string.alert_speakers_lost))
+                    notifyAlert(localized.getString(R.string.alert_speakers_lost))
                 }
             }
         }
@@ -332,24 +349,27 @@ class AudioCaptureService : Service() {
         return s
     }
 
-    private suspend fun openSource(): PcmSource? {
+    private suspend fun openSource(tryHd: Boolean): PcmSource? {
+        val formats = if (tryHd) listOf(PcmFormat.HD, PcmFormat.CD) else listOf(PcmFormat.CD)
         if (prefs.useShizukuCapture && Build.VERSION.SDK_INT >= 33) {
             val svc = ShizukuManager.awaitPrivileged(1500)
             if (svc != null) {
-                try {
+                for (mode in formats) try {
                     val keepLocal = !prefs.silencePhone
-                    val pfd = try {
+                    val pfd = if (mode == PcmFormat.HD) {
+                        svc.startHdCapture(keepLocal, prefs.captureUsages)
+                    } else try {
                         svc.startCaptureForUsages(keepLocal, prefs.captureUsages)
                     } catch (e: Exception) {
                         svc.startCapture(keepLocal) // older helper process
                     }
                     shizukuPipe = pfd
                     reroutedCapture = !keepLocal
-                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), "Shizuku ${if (keepLocal) "capture" else "reroute"}") {
+                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), if (keepLocal) CaptureMethod.SHIZUKU else CaptureMethod.REROUTE, mode) {
                         runCatching { svc.stopCapture() }
                     }
                 } catch (e: Exception) {
-                    LogServer.log("Shizuku capture failed, falling back to MediaProjection: ${e.message}")
+                    LogServer.log("Shizuku ${mode.label} unavailable: ${e.message}")
                 }
             } else if (ShizukuManager.status.value == ShizukuManager.Status.READY) {
                 // Shizuku runs and we have permission, but its helper never handed the service over:
@@ -358,36 +378,40 @@ class AudioCaptureService : Service() {
                 // Once per app process: it stays broken until the user restarts Shizuku.
                 if (!shizukuAlertShown) {
                     shizukuAlertShown = true
-                    notifyAlert(getString(R.string.alert_shizuku_unresponsive))
+                    notifyAlert(localized.getString(R.string.alert_shizuku_unresponsive))
                 }
             }
         }
         reroutedCapture = false
         val projection = mediaProjection ?: return null
-        return try {
+        for (mode in formats) try {
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .apply { prefs.captureUsages.forEach { addMatchingUsage(it) } }
                 .build()
             val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(44100)
+                .setEncoding(mode.encoding)
+                .setSampleRate(mode.rate)
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build()
-            val minBuffer = AudioRecord.getMinBufferSize(44100, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val minBuffer = AudioRecord.getMinBufferSize(mode.rate, AudioFormat.CHANNEL_IN_STEREO, mode.encoding)
+            check(minBuffer > 0) { "Unsupported recording buffer size" }
             @SuppressLint("MissingPermission")
             val record = AudioRecord.Builder()
                 .setAudioPlaybackCaptureConfig(config)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuffer, 44100 * 4 / 5)) // ~200 ms
+                .setBufferSizeInBytes(maxOf(minBuffer, mode.rate * mode.frameBytes / 5)) // ~200 ms
                 .build()
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
+            try {
+                record.startChecked(mode)
+                return AudioRecordSource(record, CaptureMethod.PROJECTION, mode)
+            } catch (e: Exception) {
                 record.release()
-                null
-            } else AudioRecordSource(record, "MediaProjection capture")
+                throw e
+            }
         } catch (e: Exception) {
-            LogServer.log("Playback capture unavailable: ${e.message}")
-            null
+            LogServer.log("Playback capture ${mode.label} unavailable: ${e.message}")
         }
+        return null
     }
 
     private fun onSessionStarted(s: StreamSession) {
@@ -396,7 +420,7 @@ class AudioCaptureService : Service() {
         tracker.start()
         val ms = StreamMediaSession(this, tracker) { v -> s.setGroupVolume(v); persistVolumes(s) }
         mediaSession = ms
-        ms.activate(getString(R.string.streaming_notification_text))
+        ms.activate(localized.getString(R.string.streaming_notification_text))
         registerVolumeReceiver(s)
         registerNetworkCallback(s)
         startDacp(s)
@@ -430,6 +454,7 @@ class AudioCaptureService : Service() {
                 delay(300) // coalesce metadata/state bursts
                 val subtitle = speakerSummary(_state.value)
                 withContext(Dispatchers.Main) {
+                    ms.syncPlayback(info.isPlaying)
                     ms.updateMetadata(info.title, info.artist, info.album, info.albumArt, info.duration, subtitle)
                 }
                 if (prefs.sendMetadata && info.hasContent) {
@@ -449,21 +474,28 @@ class AudioCaptureService : Service() {
             }
         }
         sessionJobs += scope.launch {
-            // A player that is "playing" while we capture pure digital silence has opted out
-            // of playback capture (Apple Music, some DRM apps). Tell the user why and how to fix.
+            // Silence can also come from a stalled player or an empty route. Count only
+            // time spent playing so a long pause cannot trigger a warning on resume.
             val warned = mutableSetOf<String>()
+            var playingSince = 0L
+            var playingPackage: String? = null
             while (isActive) {
                 delay(3000)
                 val info = tracker.mediaInfo.value
-                val pkg = info.packageName ?: continue
-                if (info.isPlaying && s.engine.silenceMs > 6000 && pkg !in warned) {
+                val pkg = info.packageName?.takeIf { info.isPlaying }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (pkg != playingPackage) {
+                    playingSince = now
+                    playingPackage = pkg
+                }
+                if (pkg != null && now - playingSince >= 6000 && s.engine.silenceMs > 6000 && pkg !in warned) {
                     warned += pkg
                     val app = runCatching {
                         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
                     }.getOrDefault(pkg)
-                    LogServer.log("$app is playing but capture is silent — app blocks capture")
+                    LogServer.log("$app is playing but capture is silent")
                     withContext(Dispatchers.Main) {
-                        notifyAlert(getString(if (reroutedCapture) R.string.alert_capture_blocked_hard else R.string.alert_capture_blocked, app))
+                        notifyAlert(localized.getString(if (reroutedCapture) R.string.alert_capture_blocked_hard else R.string.alert_capture_blocked, app))
                     }
                 }
             }
@@ -476,7 +508,7 @@ class AudioCaptureService : Service() {
                 if (minutes > 0 && s.engine.silenceMs > minutes * 60_000L) {
                     withContext(Dispatchers.Main) {
                         endSession("silent for $minutes min")
-                        notifyAlert(getString(R.string.alert_auto_stopped, minutes))
+                        notifyAlert(localized.getString(R.string.alert_auto_stopped, minutes))
                     }
                     break
                 }
@@ -665,35 +697,47 @@ class AudioCaptureService : Service() {
         prefs.raw.edit().remove(KEY_RESTORE_VOLUME).apply()
     }
 
-    /**
-     * Fallback for volume keys that reach the phone's music stream instead of our remote
-     * session (e.g. while an app forces the music stream): each step is applied to the
-     * speakers and the phone index is returned to its baseline: mid-scale when audio is
-     * rerouted, otherwise near-silent (index 1 for 50+ step TVs, 0 otherwise). The original
-     * phone volume is restored afterward.
-     */
+    /** Fallback when the system sends keys to STREAM_MUSIC instead of our remote session. */
     private fun registerVolumeReceiver(s: StreamSession) {
         if (!prefs.volumeKeysControlSpeakers) return
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        // Android 17 sends the keys to the music stream, not our remote session, while the
-        // music app itself is playing (MediaSessionService, b/432003816). Rerouted audio is
-        // recorded at full volume, so the phone index is free to serve as the key sensor.
-        val baseline = if (reroutedCapture) {
+        val mirror = if (reroutedCapture) {
             if (savedMusicVolume < 0) {
                 savedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                 prefs.raw.edit().putInt(KEY_RESTORE_VOLUME, savedMusicVolume).apply()
             }
-            (max / 2).also { runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) } }
+            ReroutedVolumeMirror(max)
         } else {
             if (savedMusicVolume < 0) return
-            VolumeKeyPolicy.parkedIndex(max)
+            null
         }
+        fun syncVolume() {
+            if (session !== s || s.deviceIdentities.isEmpty()) return
+            mirror?.sync(
+                s.groupVolume,
+                readPhone = { am.getStreamVolume(AudioManager.STREAM_MUSIC) },
+                writePhone = { runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) } },
+                writeGroup = { setGroupVolume(it) },
+            )
+        }
+        // Background broadcasts can arrive a second late. Sample the live index as well,
+        // on the same thread as the receiver, so a delayed intent cannot replay old steps.
+        if (mirror != null) sessionJobs += scope.launch(Dispatchers.Main) {
+            while (isActive && session === s) {
+                syncVolume()
+                delay(80)
+            }
+        }
+        // MediaProjection still plays locally, so keep the phone silenced in that mode.
+        val baseline = VolumeKeyPolicy.parkedIndex(max)
         var lastDirection = 0
         var lastAt = 0L
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+                if (session !== s) return
+                if (mirror != null) return syncVolume()
                 val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                 if (value < 0 || value == baseline) return
                 runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, baseline, 0) }
@@ -781,16 +825,41 @@ class AudioCaptureService : Service() {
 
     // ------------------------------------------------------------------ notifications
 
+    private var lastLocales = android.os.LocaleList.getEmptyLocaleList()
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.locales == lastLocales) return
+        lastLocales = newConfig.locales
+        refreshLanguage()
+        com.airplay.streamer.AirPlayWidget.update(this, _state.value)
+    }
+
+    fun refreshLanguage() {
+        createChannels()
+        if (foregroundType != 0) updateNotification(_state.value)
+    }
+
+    private fun sourceDescription(st: SessionState): String {
+        val label = when (st.source) {
+            CaptureMethod.SHIZUKU -> R.string.capture_shizuku
+            CaptureMethod.REROUTE -> R.string.capture_reroute
+            CaptureMethod.PROJECTION -> R.string.capture_projection
+            null -> R.string.streaming_notification_text
+        }
+        return listOfNotNull(localized.getString(label), st.format?.let { localized.getString(it.labelRes) }).joinToString(" · ")
+    }
+
     private fun createChannels() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, getString(R.string.channel_streaming), NotificationManager.IMPORTANCE_LOW).apply {
-                description = getString(R.string.channel_streaming_desc)
+            NotificationChannel(CHANNEL_ID, localized.getString(R.string.channel_streaming), NotificationManager.IMPORTANCE_LOW).apply {
+                description = localized.getString(R.string.channel_streaming_desc)
                 setShowBadge(false)
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(ALERT_CHANNEL_ID, getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(ALERT_CHANNEL_ID, localized.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -826,9 +895,9 @@ class AudioCaptureService : Service() {
     private fun speakerSummary(st: SessionState): String {
         val names = st.activeSpeakers.map { it.name }
         return when {
-            names.isEmpty() -> getString(R.string.no_speakers)
+            names.isEmpty() -> localized.getString(R.string.no_speakers)
             names.size <= 2 -> names.joinToString(" + ")
-            else -> getString(R.string.n_speakers, names.size)
+            else -> localized.getString(R.string.n_speakers, names.size)
         }
     }
 
@@ -852,20 +921,20 @@ class AudioCaptureService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (session != null) {
             val connecting = st.speakers.any { it.status == SpeakerStatus.CONNECTING || it.status == SpeakerStatus.RECONNECTING }
-            builder.setContentTitle(getString(R.string.streaming_notification_title, speakerSummary(st)))
+            builder.setContentTitle(localized.getString(R.string.streaming_notification_title, speakerSummary(st)))
                 .setContentText(
                     when {
-                        connecting -> getString(R.string.connecting)
-                        _sleepAt.value > 0 -> getString(R.string.sleep_timer_notification,
+                        connecting -> localized.getString(R.string.connecting)
+                        _sleepAt.value > 0 -> localized.getString(R.string.sleep_timer_notification,
                             java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(_sleepAt.value)))
-                        else -> st.source.ifEmpty { getString(R.string.streaming_notification_text) }
+                        else -> sourceDescription(st)
                     }
                 )
-                .addAction(R.drawable.ic_volume_down, getString(R.string.volume_down), action(ACTION_VOLUME_DOWN, 2))
-                .addAction(R.drawable.ic_stop, getString(R.string.stop_streaming), action(ACTION_STOP, 1))
-                .addAction(R.drawable.ic_volume_up, getString(R.string.volume_up), action(ACTION_VOLUME_UP, 3))
+                .addAction(R.drawable.ic_volume_down, localized.getString(R.string.volume_down), action(ACTION_VOLUME_DOWN, 2))
+                .addAction(R.drawable.ic_stop, localized.getString(R.string.stop_streaming), action(ACTION_STOP, 1))
+                .addAction(R.drawable.ic_volume_up, localized.getString(R.string.volume_up), action(ACTION_VOLUME_UP, 3))
                 .addAction(
-                    R.drawable.ic_speaker, getString(R.string.speakers_action),
+                    R.drawable.ic_speaker, localized.getString(R.string.speakers_action),
                     PendingIntent.getActivity(
                         this, 6, Intent(this, com.airplay.streamer.TileDeviceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -874,9 +943,9 @@ class AudioCaptureService : Service() {
             // No MediaStyle: it would put a centuryplay player in the QS media carousel next to
             // the app actually playing. The remote-volume session works without it.
         } else {
-            builder.setContentTitle(getString(R.string.standby_title))
-                .setContentText(getString(R.string.standby_text))
-                .addAction(R.drawable.ic_stop, getString(R.string.release), action(ACTION_RELEASE, 4))
+            builder.setContentTitle(localized.getString(R.string.standby_title))
+                .setContentText(localized.getString(R.string.standby_text))
+                .addAction(R.drawable.ic_stop, localized.getString(R.string.release), action(ACTION_RELEASE, 4))
         }
         return builder.build()
     }
@@ -887,7 +956,7 @@ class AudioCaptureService : Service() {
         nm.notify(
             2, NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_speaker)
-                .setContentTitle(getString(R.string.app_name))
+                .setContentTitle(localized.getString(R.string.app_name))
                 .setContentText(text)
                 .setContentIntent(open)
                 .setAutoCancel(true)

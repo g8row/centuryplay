@@ -1,6 +1,8 @@
 package com.airplay.streamer.util
 
+import android.content.Context
 import android.util.Log
+import com.airplay.streamer.R
 import java.io.PrintWriter
 import java.net.ServerSocket
 import java.net.Socket
@@ -23,7 +25,7 @@ object LogServer {
     private var running = false
     private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     
-    fun start() {
+    fun start(app: Context) {
         if (running) return
         running = true
         
@@ -35,7 +37,7 @@ object LogServer {
                 while (running) {
                     try {
                         val client = serverSocket?.accept() ?: break
-                        handleClient(client)
+                        handleClient(client, app)
                     } catch (e: Exception) {
                         if (running) log("Client error: ${e.message}")
                     }
@@ -73,14 +75,14 @@ object LogServer {
         throwable?.let { log("E/$tag: ${it.stackTraceToString()}") }
     }
     
-    private fun handleClient(client: Socket) {
+    private fun handleClient(client: Socket, app: Context) {
         try {
             val writer = PrintWriter(client.getOutputStream(), true)
             
             // GET /text returns plain text (newest last) for scripts; anything else the HTML view.
             val requestLine = client.getInputStream().bufferedReader().readLine() ?: ""
             val plain = requestLine.contains(" /text")
-            val html = if (plain) snapshot().joinToString("\n") else buildHtml()
+            val html = if (plain) snapshot().joinToString("\n") else buildHtml(AppLanguage.context(app))
             writer.print("HTTP/1.1 200 OK\r\n")
             writer.print("Content-Type: ${if (plain) "text/plain" else "text/html"}; charset=utf-8\r\n")
             writer.print("Content-Length: ${html.toByteArray().size}\r\n")
@@ -95,7 +97,9 @@ object LogServer {
         }
     }
     
-    private fun buildHtml(): String {
+    private fun buildHtml(context: Context): String {
+        val title = context.getString(R.string.logs_title)
+        val heading = context.getString(R.string.logs_heading, title)
         val logContent = snapshot().reversed().joinToString("\n") { escapeHtml(it) }
         
         return """
@@ -105,7 +109,7 @@ object LogServer {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="refresh" content="2">
-    <title>centuryplay logs</title>
+    <title>${escapeHtml(title)}</title>
     <style>
         body { 
             background: #1e1e1e; 
@@ -132,7 +136,7 @@ object LogServer {
     </style>
 </head>
 <body>
-    <h1>🔊 centuryplay logs (auto-refresh 2s)</h1>
+    <h1>🔊 ${escapeHtml(heading)}</h1>
     <pre>$logContent</pre>
 </body>
 </html>

@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import com.airplay.streamer.engine.SessionState
 import com.airplay.streamer.engine.SpeakerStatus
 import com.airplay.streamer.service.AudioCaptureService
+import com.airplay.streamer.util.AppLanguage
 import com.airplay.streamer.util.Prefs
 
 /** Home-screen widget: one tap plays on your usual speakers, or stops. */
@@ -31,10 +32,10 @@ class AirPlayWidget : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widgetSubtitle,
                 when {
-                    playing.isNotEmpty() -> context.getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() })
-                    streaming -> context.getString(R.string.connecting)
-                    prefs.lastSpeakers.isNotEmpty() -> context.getString(R.string.widget_tap_to_play)
-                    else -> context.getString(R.string.widget_open_app)
+                    playing.isNotEmpty() -> AppLanguage.context(context).getString(R.string.status_connected_to, playing.joinToString(" + ") { it.name.lowercase() })
+                    streaming -> AppLanguage.context(context).getString(R.string.connecting)
+                    prefs.lastSpeakers.isNotEmpty() -> AppLanguage.context(context).getString(R.string.widget_tap_to_play)
+                    else -> AppLanguage.context(context).getString(R.string.widget_open_app)
                 }
             )
             views.setImageViewResource(R.id.widgetAction, if (streaming) R.drawable.ic_widget_stop else R.drawable.ic_widget_play)

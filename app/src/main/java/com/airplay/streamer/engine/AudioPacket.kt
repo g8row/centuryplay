@@ -3,7 +3,7 @@ package com.airplay.streamer.engine
 import com.airplay.streamer.audio.AlacEncoder
 
 /**
- * One RTP packet worth of audio: [FRAMES] frames of 16-bit little-endian stereo PCM,
+ * One RTP packet worth of audio: [FRAMES] frames of 16/24-bit little-endian stereo PCM,
  * starting at stream frame [frameIndex]. Encoded forms are computed once on first use and
  * shared by every sink (sinks are driven sequentially from the capture thread).
  */
@@ -18,6 +18,7 @@ class AudioPacket(val pcm: ByteArray, val frameIndex: Long, val silent: Boolean)
         }
 
     fun bigEndianPcm(): ByteArray = pcmBigEndian ?: run {
+        require(pcm.size == BYTES) { "L16 requires CD PCM" }
         val out = ByteArray(pcm.size)
         var i = 0
         while (i + 1 < pcm.size) {

@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.airplay.streamer.R
 import com.airplay.streamer.discovery.AirPlayDevice
+import com.airplay.streamer.engine.SinkError
 import com.airplay.streamer.engine.SpeakerState
 import com.airplay.streamer.engine.SpeakerStatus
 import com.airplay.streamer.engine.Transport
@@ -74,7 +75,7 @@ class SpeakerAdapter(
         fun bind(row: SpeakerRow) {
             current = row
             name.text = row.device.displayName.lowercase()
-            icon.setImageResource(iconFor(row.device))
+            icon.setImageResource(R.drawable.ic_speaker)
             bindState(row)
         }
 
@@ -95,21 +96,11 @@ class SpeakerAdapter(
             )
             itemView.alpha = if (row.supported) 1f else 0.5f
 
-            subtitle.text = when (st?.status) {
-                SpeakerStatus.CONNECTING -> ctx.getString(R.string.speaker_status_connecting)
-                SpeakerStatus.RECONNECTING -> ctx.getString(R.string.speaker_status_reconnecting)
-                SpeakerStatus.PLAYING -> listOfNotNull(
-                    ctx.getString(R.string.speaker_status_playing),
-                    if (st.stats.contains("PCM")) null else ctx.getString(R.string.lossless),
-                    if (st.transport == Transport.AIRPLAY2) "airplay 2" else null,
-                ).joinToString(" · ")
-                SpeakerStatus.NEEDS_PASSWORD -> ctx.getString(R.string.speaker_status_password)
-                SpeakerStatus.NEEDS_PIN -> ctx.getString(R.string.speaker_status_pin)
-                SpeakerStatus.NEEDS_ACCEPT -> ctx.getString(R.string.speaker_status_accept)
-                SpeakerStatus.FAILED -> st.message ?: "failed"
-                null -> if (!row.supported) ctx.getString(R.string.speaker_unsupported) else describe(row)
+            subtitle.text = when {
+                st != null -> st.formatSummary(ctx) ?: ctx.getString(st.statusLabel())
+                !row.supported -> ctx.getString(R.string.speaker_unsupported)
+                else -> describe(row)
             }
-
             val busy = st?.status == SpeakerStatus.CONNECTING || st?.status == SpeakerStatus.RECONNECTING
             progress.visibility = if (busy) View.VISIBLE else View.GONE
             val stateRes = when (st?.status) {
@@ -135,8 +126,8 @@ class SpeakerAdapter(
         private fun describe(row: SpeakerRow): String {
             val model = row.device.features["am"] ?: row.device.features["model"]
             val kind = when (row.transport) {
-                Transport.AIRPLAY2 -> "airplay 2"
-                else -> "airplay"
+                Transport.AIRPLAY2 -> itemView.context.getString(R.string.protocol_airplay2)
+                else -> itemView.context.getString(R.string.tile_label)
             }
             return listOfNotNull(prettyModel(model), kind, row.device.host).joinToString(" · ")
         }
@@ -145,31 +136,7 @@ class SpeakerAdapter(
     companion object {
         private const val PAYLOAD_STATE = "state"
 
-        fun iconFor(device: AirPlayDevice): Int {
-            val model = (device.features["am"] ?: device.features["model"] ?: "").lowercase()
-            return when {
-                model.startsWith("appletv") -> R.drawable.ic_tv
-                model.startsWith("audioaccessory") -> R.drawable.ic_homepod
-                model.startsWith("macbook") || model.startsWith("imac") || model.startsWith("mac") -> R.drawable.ic_computer
-                else -> R.drawable.ic_speaker
-            }
-        }
-
-        fun prettyModel(model: String?): String? {
-            val m = model?.lowercase() ?: return null
-            return when {
-                m.startsWith("appletv") -> "apple tv"
-                m.startsWith("audioaccessory1") -> "homepod"
-                m.startsWith("audioaccessory5") -> "homepod mini"
-                m.startsWith("audioaccessory6") -> "homepod"
-                m.startsWith("airport") -> "airport express"
-                m.startsWith("macbook") -> "macbook"
-                m.startsWith("mac") || m.startsWith("imac") -> "mac"
-                m.contains("shairport") -> "shairport-sync"
-                m.contains("sonos") -> "sonos"
-                else -> null
-            }
-        }
+        fun prettyModel(model: String?): String? = model?.trim()?.takeIf { it.isNotEmpty() }
 
         private val Diff = object : DiffUtil.ItemCallback<SpeakerRow>() {
             override fun areItemsTheSame(a: SpeakerRow, b: SpeakerRow) = a.device.identity == b.device.identity
@@ -177,5 +144,37 @@ class SpeakerAdapter(
             override fun getChangePayload(a: SpeakerRow, b: SpeakerRow): Any? =
                 if (a.device == b.device && a.transport == b.transport) PAYLOAD_STATE else null
         }
+    }
+}
+
+internal fun SpeakerState.formatSummary(context: android.content.Context): String? {
+    val output = stats ?: return null
+    val input = captureFormat ?: return null
+    val formats = context.getString(
+        R.string.info_formats, context.getString(input.labelRes), output.codec, context.getString(output.format.labelRes)
+    )
+    val tier = quality?.let { context.getString(R.string.speaker_quality, context.getString(it.labelRes)) }
+    val bitrate = context.getString(R.string.speaker_bitrate, output.bitrateKbps?.toString() ?: "—")
+    return listOfNotNull(tier, formats, bitrate).joinToString("\n")
+}
+
+internal fun SpeakerState.statusLabel(): Int = when (status) {
+    SpeakerStatus.CONNECTING -> R.string.speaker_status_connecting
+    SpeakerStatus.RECONNECTING -> R.string.speaker_status_reconnecting
+    SpeakerStatus.PLAYING -> R.string.speaker_status_playing
+    SpeakerStatus.NEEDS_PASSWORD -> R.string.speaker_status_password
+    SpeakerStatus.NEEDS_PIN -> R.string.speaker_status_pin
+    SpeakerStatus.NEEDS_ACCEPT -> R.string.speaker_status_accept
+    SpeakerStatus.FAILED -> when (error) {
+        SinkError.UNREACHABLE -> R.string.error_network
+        SinkError.BUSY -> R.string.error_busy
+        SinkError.AUTH_REQUIRED -> R.string.speaker_status_password
+        SinkError.AUTH_FAILED -> R.string.error_auth
+        SinkError.NEEDS_ACCEPT -> R.string.speaker_status_accept
+        SinkError.NEEDS_PIN -> R.string.speaker_status_pin
+        SinkError.UNSUPPORTED -> R.string.info_unsupported
+        SinkError.PROTOCOL -> R.string.error_protocol
+        SinkError.DISCONNECTED -> R.string.error_disconnected
+        null -> R.string.error_failed
     }
 }

@@ -4,6 +4,8 @@ package com.airplay.streamer.raop
  * Helpers for interpreting RAOP mDNS TXT capabilities.
  */
 object RaopCapabilities {
+    fun supportsRsa(features: Map<String, String>): Boolean = 1 in encryptionTypes(features)
+
     fun encryptionTypes(features: Map<String, String>): Set<Int> {
         return features["et"]
             ?.split(",")

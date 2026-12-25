@@ -305,7 +305,7 @@
                             style="@style/Widget.Material3.Button.IconButton"
                             android:layout_width="44dp"
                             android:layout_height="44dp"
-                            android:contentDescription="previous"
+                            android:contentDescription="@string/previous_track"
                             android:src="@drawable/ic_skip_previous" />
 
                         <ImageButton
@@ -313,7 +313,7 @@
                             style="@style/Widget.Material3.Button.IconButton.Filled"
                             android:layout_width="48dp"
                             android:layout_height="48dp"
-                            android:contentDescription="play or pause"
+                            android:contentDescription="@string/play_pause"
                             android:src="@drawable/ic_pause" />
 
                         <ImageButton
@@ -321,7 +321,7 @@
                             style="@style/Widget.Material3.Button.IconButton"
                             android:layout_width="44dp"
                             android:layout_height="44dp"
-                            android:contentDescription="next"
+                            android:contentDescription="@string/next_track"
                             android:src="@drawable/ic_skip_next" />
                     </LinearLayout>
 

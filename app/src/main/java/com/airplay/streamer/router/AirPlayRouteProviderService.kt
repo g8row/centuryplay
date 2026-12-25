@@ -21,6 +21,7 @@ import com.airplay.streamer.engine.Transport
 import com.airplay.streamer.service.AudioCaptureService
 import com.airplay.streamer.service.MediaInfoTracker
 import com.airplay.streamer.service.StreamController
+import com.airplay.streamer.util.AppLanguage
 import com.airplay.streamer.util.LogServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,8 @@ import kotlinx.coroutines.launch
  * (MediaSessionRecord.canHandleVolumeKey, b/228021646).
  */
 class AirPlayRouteProviderService : MediaRoute2ProviderService() {
+    private val localized get() = AppLanguage.context(this)
+
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val repo by lazy { DiscoveryRepository.getInstance(this) }
@@ -177,7 +180,7 @@ class AirPlayRouteProviderService : MediaRoute2ProviderService() {
 
     private fun sessionInfo(id: String, client: String, selected: List<String>, all: List<String>, streaming: Boolean): RoutingSessionInfo {
         val b = RoutingSessionInfo.Builder(id, client)
-            .setName(getString(R.string.app_name))
+            .setName(localized.getString(R.string.app_name))
             .setVolumeHandling(MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE)
             .setVolumeMax(100)
             .setVolume(((AudioCaptureService.instance?.groupVolume ?: 0.6f) * 100).toInt())
@@ -211,7 +214,7 @@ class AirPlayRouteProviderService : MediaRoute2ProviderService() {
             putBundle("androidx.mediarouter.media.KEY_EXTRAS", Bundle())
         }
         return MediaRoute2Info.Builder(routeId(d), d.displayName)
-            .setDescription(getString(R.string.route_description))
+            .setDescription(localized.getString(R.string.route_description))
             .addFeature(MediaRoute2Info.FEATURE_LIVE_AUDIO)
             .setConnectionState(conn)
             .setVolumeHandling(MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE)
@@ -223,8 +226,8 @@ class AirPlayRouteProviderService : MediaRoute2ProviderService() {
 
     /** Stand-in for the phone's own speaker inside our sessions (system routes can't be listed there). */
     private fun phoneRoute(state: SessionState): MediaRoute2Info =
-        MediaRoute2Info.Builder(PHONE_ROUTE, getString(R.string.route_this_phone))
-            .setDescription(getString(R.string.route_this_phone_desc))
+        MediaRoute2Info.Builder(PHONE_ROUTE, localized.getString(R.string.route_this_phone))
+            .setDescription(localized.getString(R.string.route_this_phone_desc))
             .addFeature(MediaRoute2Info.FEATURE_LIVE_AUDIO)
             .setConnectionState(if (state.capturing) MediaRoute2Info.CONNECTION_STATE_DISCONNECTED else MediaRoute2Info.CONNECTION_STATE_CONNECTED)
             .setVolumeHandling(MediaRoute2Info.PLAYBACK_VOLUME_FIXED)
@@ -293,12 +296,12 @@ class AirPlayRouteProviderService : MediaRoute2ProviderService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pi = PendingIntent.getActivity(this, device.identity.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("airplay_consent", getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel("airplay_consent", localized.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH))
         nm.notify(
             1001, NotificationCompat.Builder(this, "airplay_consent")
                 .setSmallIcon(R.drawable.ic_speaker)
-                .setContentTitle(getString(R.string.consent_notification_title, device.displayName))
-                .setContentText(getString(R.string.consent_notification_text))
+                .setContentTitle(localized.getString(R.string.consent_notification_title, device.displayName))
+                .setContentText(localized.getString(R.string.consent_notification_text))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pi)
                 .setAutoCancel(true)

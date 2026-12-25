@@ -31,7 +31,7 @@ centuryplay completes the chain by letting android devices stream system audio t
 - **phone stays silent** while streaming.
 - **auto-play on my speakers** (optional): music starts at home → it plays on your usual speakers by itself.
 - **quick settings tile, home-screen widget, launcher shortcuts, sleep timer.**
-- **lossless alac** (apple's own encoder), resend of lost packets, drift-free sync, automatic reconnect.
+- **ALAC** (Apple's own encoder), resend of lost packets, drift-free sync, automatic reconnect.
 - **track info and artwork** on speakers that have a display.
 - **airplay 1 and airplay 2**: transient pairing (homepod, sonos, macs) and one-time **pairing with a code** (apple tv, password-protected speakers) that's remembered.
 - **remote control from the speaker side** (dacp): receiver remotes can play/pause/skip and change volume.
@@ -39,7 +39,7 @@ centuryplay completes the chain by letting android devices stream system audio t
 - **per-speaker audio delay** to line up speakers or match video, and an option to keep game sounds on the phone.
 - **optional shizuku mode**: one-tap setup that removes every permission prompt and bypasses the phone speaker completely.
 
-## lossless & hi-res audio
+## audio capture and streaming formats
 
 ### does it work with apple music?
 
@@ -48,23 +48,21 @@ recording it, and that includes apps like apple music that only allow capture by
 blocks capture (android would only give 16 khz mono); most other apps (e.g. spotify, youtube music, vlc, podcast apps,
 browsers) work either way, and the app tells you when one blocks capture.
 
-### android audio resampling
+### audio quality
 
-| source | android behavior | stream output |
-|--------|------------------|---------------|
-| 44.1 khz (cd quality) | no resampling | bit-perfect |
-| 48 khz | native | bit-perfect |
-| 96 khz hi-res | resampled to 48 khz | downsampled |
-| 192 khz hi-res | resampled to 48 khz | downsampled |
+Choose **Settings → audio quality** before starting a stream. Stop all speakers and reconnect to apply a change.
 
-key points:
-- android's mixer typically runs at 48 khz.
-- hi-res content is downsampled by android before reaching this app.
-- airplay streams 16-bit/44.1 khz, so additional resampling may occur.
-- audio is sent as alac (lossless compression), so nothing is lost on the way to the speaker.
-- for true bit-perfect playback, exclusive usb audio mode would be required.
+- **Automatic** (default) tries 24-bit / 48 kHz capture on Android 12+ when the first speaker can use AirPlay 2 and ALAC is enabled. Each speaker receives a format it supports.
+- **16-bit / 44.1 kHz** uses this format for both capture and transmission, with ALAC or PCM.
+- **24-bit / 48 kHz** requests this format for capture and sends it over AirPlay 2 when the phone can capture it and the speaker advertises realtime ALAC support (bit 21).
 
-bottom line: excellent quality, but not bit-perfect hi-res. cd quality (16-bit/44.1khz) is handled cleanly.
+Both Automatic and 24-bit / 48 kHz fall back to 16-bit / 44.1 kHz when the speaker omits its realtime format table or advertises 24-bit / 48 kHz only for buffered streams.
+
+For AirPlay 2, read `supportedAudioFormatsExtended.audioStream` as bit indices, then legacy `supportedFormats.audioStream` or type-96 `audioFormats`. The observed JBL Authentics 500 advertises [18, 22, 23, 65, 66], including ALAC 16-bit / 44.1 kHz (18). A ports-only SETUP reply does not confirm 24-bit decoding. The sender uses the project default of 352 frames per packet and the configured latency.
+
+The first connection determines the capture format for the session. Connect an AirPlay 2 speaker first for mixed groups. When capturing at 24-bit / 48 kHz, centuryplay converts audio to 16-bit / 44.1 kHz for AirPlay 1, PCM and speakers that require that format. Compatible AirPlay 2 speakers still receive all 24 bits.
+
+Each playing speaker shows **capture** (the verified Android client format) and **send** (the negotiated stream format). Android mixing, app capture restrictions, resampling and speaker processing can affect the result. These labels cannot establish the original track's precision or bit-perfect playback.
 
 ## supported protocols
 
@@ -163,7 +161,7 @@ uses android's `audioplaybackcapture` api to capture system audio, then streams 
 ### technical details
 
 - capture: mediaprojection playback capture, or an audiopolicy loopback mix via shizuku (shell user).
-- audio: alac (apple's reference encoder via jni) or l16, 352 frames per packet, 44.1 khz stereo.
+- audio: alac (apple's reference encoder via jni) or l16, 352 frames per packet, 16-bit / 44.1 kHz stereo or AirPlay 2 ALAC at 24-bit / 48 kHz.
 - transport: rtp over udp; rtsp control; lost packets resent from an ~8 s backlog.
 - timing: ntp-style timing + sync packets derived from the capture clock (no drift), shared by all speakers (multi-room).
 - airplay 2: hap transient pairing (srp-6a), chacha20-poly1305 audio and control channels.
@@ -177,7 +175,7 @@ see [docs/airplay_protocol.md](docs/AIRPLAY_PROTOCOL.md) for detailed protocol d
 | receiver | protocol | status | notes |
 |----------|----------|--------|-------|
 | shairport-sync 4.x (airplay 1 build) | airplay 1 | verified | alac, metadata, multi-room |
-| shairport-sync 4.x (airplay 2 build) | airplay 1 | verified | its airplay 2 mode is ptp-only, so centuryplay uses its airplay 1 endpoint |
+| shairport-sync 4.x (airplay 2 build) | airplay 1 | verified | automatic selection depends on advertised capabilities and user preferences |
 | macos airplay receiver | airplay 2 | connects | the mac asks to accept each new sender (15 s) |
 | airport express | airplay 1 | expected to work | |
 | homepod / apple tv (transient pairing) | airplay 2 | expected to work | pyatv-compatible path |
