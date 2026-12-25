@@ -4,7 +4,6 @@ import android.os.Process
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.NtpClock
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.math.abs
 
 /**
  * Captures PCM from a [PcmSource] on a dedicated audio-priority thread, cuts it into
@@ -13,9 +12,14 @@ import kotlin.math.abs
  * All sinks share one frame timeline ([CaptureTimeline]) and one latency, and every
  * receiver syncs to the same NtpClock, so several speakers play in sync (multi-room).
  */
-class StreamEngine(latencyMs: Int) {
-    val timeline = CaptureTimeline(SAMPLE_RATE)
-    val context = StreamContext(timeline, latencyMs.toLong() * SAMPLE_RATE / 1000, SAMPLE_RATE)
+class StreamEngine(latencyMs: Int, val format: PcmFormat = PcmFormat.CD) {
+    private val rate = format.rate
+    private val converter = if (format == PcmFormat.HD) CdConverter() else null
+    val timeline = CaptureTimeline(rate)
+    val context = StreamContext(timeline, latencyMs.toLong() * rate / 1000, format)
+    val standard = if (converter == null) context else StreamContext(
+        CaptureTimeline(PcmFormat.CD.rate, timeline), latencyMs.toLong() * PcmFormat.CD.rate / 1000
+    )
 
     private val sinks = CopyOnWriteArrayList<AudioSink>()
     @Volatile private var running = false
@@ -66,7 +70,7 @@ class StreamEngine(latencyMs: Int) {
 
     private fun captureLoop(src: PcmSource) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-        LogServer.log("Capture started (${src.method})")
+        LogServer.log("Capture started (${src.method}, ${format.label})")
         try {
             src.start()
         } catch (e: Exception) {
@@ -75,12 +79,13 @@ class StreamEngine(latencyMs: Int) {
             onSourceEnded?.invoke()
             return
         }
-        var buffer = ByteArray(AudioPacket.BYTES)
+        var buffer = ByteArray(format.packetBytes)
         var filled = 0
         var frameIndex = 0L
+        var silentFrames = 0L
         while (running) {
             val n = try {
-                src.read(buffer, filled, AudioPacket.BYTES - filled)
+                src.read(buffer, filled, format.packetBytes - filled)
             } catch (e: Exception) {
                 if (running) LogServer.log("Capture read failed: ${e.message}")
                 -1
@@ -94,17 +99,17 @@ class StreamEngine(latencyMs: Int) {
                 break
             }
             filled += n
-            if (filled < AudioPacket.BYTES) continue
+            if (filled < format.packetBytes) continue
             filled = 0
 
             val now = NtpClock.nowNanos()
             // A stall in the source (e.g. the capture pipeline restarting) leaves a hole in
             // time. Fill it with silence so RTP time keeps matching real time.
             val lag = timeline.lagFrames(frameIndex + AudioPacket.FRAMES, now)
-            if (timeline.isStarted && lag > GAP_THRESHOLD_FRAMES) {
-                val missing = (lag / AudioPacket.FRAMES).toInt().coerceAtMost(MAX_GAP_PACKETS)
+            if (timeline.isStarted && lag > rate / 5L) {
+                val missing = (lag / AudioPacket.FRAMES).toInt().coerceAtMost(rate * 2 / AudioPacket.FRAMES)
                 repeat(missing) {
-                    dispatch(AudioPacket(ByteArray(AudioPacket.BYTES), frameIndex, true))
+                    dispatch(AudioPacket(ByteArray(format.packetBytes), frameIndex, true))
                     frameIndex += AudioPacket.FRAMES
                 }
                 gapsFilled += missing
@@ -112,42 +117,36 @@ class StreamEngine(latencyMs: Int) {
             }
             timeline.onFramesCaptured(frameIndex + AudioPacket.FRAMES, now)
 
-            val peak = peakOf(buffer)
-            level = peak / 32768f
-            silenceMs = if (peak == 0) silenceMs + PACKET_MS else 0
+            val peak = format.peak(buffer)
+            level = peak / (1 shl (format.bits - 1)).toFloat()
+            silentFrames = if (peak == 0) silentFrames + AudioPacket.FRAMES else 0L
+            silenceMs = silentFrames * 1000 / rate
             dispatch(AudioPacket(buffer, frameIndex, peak == 0))
             frameIndex += AudioPacket.FRAMES
             packetsCaptured++
-            buffer = ByteArray(AudioPacket.BYTES) // sinks may keep the old one for resends
+            buffer = ByteArray(format.packetBytes) // sinks may keep the old one for resends
         }
         LogServer.log("Capture stopped")
     }
 
     private fun dispatch(packet: AudioPacket) {
+        deliver(packet, format)
+        val cd = converter ?: return
+        if (sinks.any { it.wireFormat == PcmFormat.CD }) {
+            cd.push(packet.pcm) { deliver(it, PcmFormat.CD) }
+        } else {
+            cd.skip(packet.pcm)
+        }
+    }
+
+    private fun deliver(packet: AudioPacket, target: PcmFormat) {
         for (sink in sinks) {
+            if (sink.wireFormat != target) continue
             try {
                 sink.send(packet)
             } catch (e: Exception) {
                 LogServer.log("Sink ${sink.displayName} send failed: ${e.message}")
             }
         }
-    }
-
-    private fun peakOf(pcm: ByteArray): Int {
-        var peak = 0
-        var i = 0
-        while (i + 1 < pcm.size) {
-            val s = abs(((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toInt())
-            if (s > peak) peak = s
-            i += 2
-        }
-        return peak
-    }
-
-    companion object {
-        const val SAMPLE_RATE = 44100
-        private const val PACKET_MS = 1000L * AudioPacket.FRAMES / SAMPLE_RATE
-        private const val GAP_THRESHOLD_FRAMES = SAMPLE_RATE / 5L // 200 ms
-        private const val MAX_GAP_PACKETS = SAMPLE_RATE * 2 / AudioPacket.FRAMES
     }
 }

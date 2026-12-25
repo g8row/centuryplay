@@ -122,6 +122,28 @@ class SettingsActivity : AppCompatActivity() {
             getString(R.string.latency), getString(R.string.latency_desc),
             0.15f, 4f, 0.05f, prefs.latencyMs / 1000f, { getString(R.string.duration_seconds, it) }
         ) { prefs.latencyMs = (it * 1000).toInt() }
+        val qualityRow = row()
+        texts(qualityRow, getString(R.string.audio_quality), getString(R.string.quality_desc))
+        val qualityValue = TextView(this).apply {
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+            gravity = Gravity.END
+        }
+        qualityRow.addView(qualityValue, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(16); gravity = Gravity.TOP })
+        refreshers += { qualityValue.setText(prefs.audioQuality.labelRes) }
+        qualityRow.setOnClickListener {
+            val modes = com.airplay.streamer.engine.AudioQuality.values()
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.audio_quality))
+                .setSingleChoiceItems(modes.map { getString(it.labelRes) }.toTypedArray(), modes.indexOf(prefs.audioQuality)) { d, i ->
+                    prefs.audioQuality = modes[i]
+                    qualityValue.setText(modes[i].labelRes)
+                    d.dismiss()
+                }.show()
+        }
+        container.addView(qualityRow)
         switch(getString(R.string.alac), getString(R.string.alac_desc), !prefs.preferPcm) { prefs.preferPcm = !it }
         switch(getString(R.string.prefer_ap2), getString(R.string.prefer_ap2_desc), prefs.preferAirPlay2) { prefs.preferAirPlay2 = it }
         switch(getString(R.string.games), getString(R.string.games_desc), prefs.includeGames) { prefs.includeGames = it }

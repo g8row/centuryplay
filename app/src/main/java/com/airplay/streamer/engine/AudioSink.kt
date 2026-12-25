@@ -22,20 +22,26 @@ class StreamContext(
     val timeline: CaptureTimeline,
     /** Frames between capture and playback on every receiver. */
     val latencyFrames: Long,
-    val sampleRate: Int = 44100,
+    val format: PcmFormat = PcmFormat.CD,
 ) {
+    val sampleRate get() = format.rate
+
     /** Frame that every receiver should be playing at [nanos] (NtpClock timeline). */
     fun playingFrameAt(nanos: Long): Long = timeline.frameAt(nanos) - latencyFrames
 
     /** Shared encoder; only touched from the capture thread (inside [AudioSink.send]). */
-    val alacEncoder = AlacEncoder()
-    private val alacScratch = ByteArray(AlacEncoder.maxEncodedSize())
+    val alacEncoder = AlacEncoder(format = format)
+    private val alacScratch = ByteArray(AlacEncoder.maxEncodedSize(bits = format.bits))
 
     /** ALAC payload for [packet], encoded once and shared by every sink. */
     fun alacOf(packet: AudioPacket): ByteArray = packet.alac(alacEncoder, alacScratch)
 
     fun release() = alacEncoder.close()
 }
+
+data class PacketStats(
+    val codec: String, val format: PcmFormat, val sent: Long, val resent: Long, val bitrateKbps: Int?
+)
 
 /** Why a receiver session ended or failed, surfaced to the UI. */
 enum class SinkError {
@@ -48,6 +54,8 @@ enum class SinkError {
  * thread for every packet and must not block for long.
  */
 interface AudioSink {
+    val useAlac: Boolean
+    val wireFormat: PcmFormat get() = PcmFormat.CD
     val key: String
     val displayName: String
 
@@ -75,8 +83,7 @@ interface AudioSink {
 
     fun disconnect()
 
-    /** Human-readable one-line stats (codec, resends, ...). */
-    fun stats(): String = ""
+    fun stats(): PacketStats? = null
 }
 
 class SinkException(val error: SinkError, message: String, cause: Throwable? = null) : Exception(message, cause)

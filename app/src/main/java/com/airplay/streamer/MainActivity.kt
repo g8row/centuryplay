@@ -35,6 +35,7 @@ import com.airplay.streamer.shizuku.ShizukuManager
 import com.airplay.streamer.ui.MainViewModel
 import com.airplay.streamer.ui.SpeakerAdapter
 import com.airplay.streamer.ui.SpeakerRow
+import com.airplay.streamer.ui.formatSummary
 import com.airplay.streamer.ui.statusLabel
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.Prefs
@@ -229,7 +230,10 @@ class MainActivity : AppCompatActivity() {
             row.state?.let { speaker ->
                 appendLine()
                 appendLine(getString(R.string.info_status, getString(speaker.statusLabel())))
-                if (speaker.stats.isNotBlank()) appendLine(speaker.stats)
+                speaker.formatSummary(this@MainActivity)?.let { appendLine(it) }
+                speaker.stats?.let {
+                    appendLine(getString(R.string.info_stats, it.codec, getString(it.format.labelRes), it.sent, it.resent))
+                }
             }
         }
         val offsetLabel = TextView(this).apply {

@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AirPlay2SyncTimingTest {
+    @Test fun hdSyncUsesQuarterSecondAt48k() {
+        val (a, b) = AirPlay2SyncTiming.referenceFrames(96000L, 12000L, 48000)
+        assertEquals(96000L, a)
+        assertEquals(108000L, b)
+    }
+
     @Test fun supportedLatenciesHaveDistinctFramesAndCorrectPlayTime() {
         val now = 10_000_000L
         for (ms in listOf(150L, 200L, 250L, 500L, 2000L, 4000L)) {

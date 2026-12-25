@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.media.AudioAttributes
+import com.airplay.streamer.engine.PcmFormat
+import com.airplay.streamer.engine.encoding
+import com.airplay.streamer.engine.startChecked
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -58,18 +61,26 @@ class PrivilegedService : IPrivilegedService.Stub() {
     override fun startCapture(keepLocalPlayback: Boolean): ParcelFileDescriptor =
         startCaptureForUsages(keepLocalPlayback, CAPTURED_USAGES)
 
+    override fun startCaptureForUsages(keepLocalPlayback: Boolean, usages: IntArray) =
+        openCapture(keepLocalPlayback, usages, PcmFormat.CD)
+
+    override fun startHdCapture(keepLocalPlayback: Boolean, usages: IntArray) =
+        openCapture(keepLocalPlayback, usages, PcmFormat.HD)
+
     @Synchronized
-    override fun startCaptureForUsages(keepLocalPlayback: Boolean, usages: IntArray): ParcelFileDescriptor {
+    private fun openCapture(keepLocalPlayback: Boolean, usages: IntArray, format: PcmFormat): ParcelFileDescriptor {
         stopCapture()
         captureUsages = if (usages.isEmpty()) CAPTURED_USAGES else usages
         // AudioPolicy checks MODIFY_AUDIO_ROUTING against the *binder caller* (our app);
         // clear it so the check runs against this process (shell).
         val token = Binder.clearCallingIdentity()
         val rec = try {
-            createPolicyRecord(keepLocalPlayback)
+            createPolicyRecord(keepLocalPlayback, format).also {
+                record = it
+                it.startChecked(format)
+            }
         } catch (e: Throwable) {
-            policy?.let { unregisterPolicy(it) }
-            policy = null
+            stopCapture()
             val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
             Log.e(TAG, "audio policy capture failed", cause)
             throw IllegalStateException("audio policy capture failed: ${cause.javaClass.simpleName}: ${cause.message}", cause)
@@ -78,14 +89,12 @@ class PrivilegedService : IPrivilegedService.Stub() {
         }
         val pipe = ParcelFileDescriptor.createPipe()
         val out = FileOutputStream(pipe[1].fileDescriptor)
-        record = rec
         capturing = true
-        rec.startRecording()
         pumpThread = thread(name = "PolicyCapture") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buf = ByteArray(BUFFER_BYTES)
+            val buf = ByteArray(format.packetBytes * 2)
             try {
-                while (capturing) {
+                while (capturing && record === rec) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n < 0) break
                     if (n > 0) out.write(buf, 0, n)
@@ -96,7 +105,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
                 runCatching { out.close() }
                 runCatching { pipe[1].close() }
                 // Reader closed the pipe or the record died: release the reroute.
-                if (capturing) stopCapture()
+                synchronized(this@PrivilegedService) { if (record === rec) stopCapture() }
             }
         }
         return pipe[0]
@@ -112,7 +121,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
-    private fun createPolicyRecord(keepLocal: Boolean): AudioRecord {
+    private fun createPolicyRecord(keepLocal: Boolean, format: PcmFormat): AudioRecord {
         val ruleClass = Class.forName("android.media.audiopolicy.AudioMixingRule")
         val ruleBuilderClass = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
         val ruleBuilder = ruleBuilderClass.getConstructor().newInstance()
@@ -131,7 +140,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
         val mixClass = Class.forName("android.media.audiopolicy.AudioMix")
         val mixBuilderClass = Class.forName("android.media.audiopolicy.AudioMix\$Builder")
         val mixBuilder = mixBuilderClass.getConstructor(ruleClass).newInstance(rule)
-        mixBuilderClass.getMethod("setFormat", AudioFormat::class.java).invoke(mixBuilder, FORMAT)
+        mixBuilderClass.getMethod("setFormat", AudioFormat::class.java).invoke(mixBuilder,
+            AudioFormat.Builder().setEncoding(format.encoding).setSampleRate(format.rate)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
         val flagName = if (keepLocal) "ROUTE_FLAG_LOOP_BACK_RENDER" else "ROUTE_FLAG_LOOP_BACK"
         mixBuilderClass.getMethod("setRouteFlags", Int::class.javaPrimitiveType)
             .invoke(mixBuilder, mixClass.getField(flagName).getInt(null))
@@ -237,14 +248,8 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     companion object {
-        const val VERSION = 5
+        const val VERSION = 6
         private const val TAG = "centuryplay-priv"
-        private const val BUFFER_BYTES = 352 * 4 * 2
         private val CAPTURED_USAGES = intArrayOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
-        private val FORMAT: AudioFormat = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(44100)
-            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-            .build()
     }
 }

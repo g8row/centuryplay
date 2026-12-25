@@ -53,6 +53,28 @@ object BinaryPlist {
 
     fun int(dict: NSDictionary, key: String): Int? = (dict[key] as? NSNumber)?.intValue()
 
+    /** Only audioStream applies to type 96. Extended entries are bit indices, not masks. */
+    fun realtimeFormats(info: NSDictionary): Int? {
+        val extended = info["supportedAudioFormatsExtended"] as? NSDictionary
+        val indices = extended?.get("audioStream") as? NSArray
+        if (indices != null) {
+            // Our codecs all have low IDs. Never wrap high IDs (e.g. 65, 66) on JVM shifts.
+            var mask = 0
+            for (entry in indices.array) {
+                val bit = (entry as? NSNumber)?.longValue() ?: continue
+                if (bit in 0L..31L) mask = mask or (1 shl bit.toInt())
+            }
+            return mask
+        }
+        val legacy = info["supportedFormats"] as? NSDictionary
+        if (legacy != null) int(legacy, "audioStream")?.let { return it }
+        val entries = (info["audioFormats"] as? NSArray)?.array.orEmpty()
+        val realtime = entries.filterIsInstance<NSDictionary>()
+            .filter { int(it, "type") == 0x60 }
+            .mapNotNull { int(it, "audioOutputFormats") }
+        return realtime.reduceOrNull { a, b -> a or b } ?: int(info, "supportedFormats")
+    }
+
     fun data(dict: NSDictionary, key: String): ByteArray? = (dict[key] as? NSData)?.bytes()
 
     /** Compact one-line rendering for logs (binary data shown as its size). */

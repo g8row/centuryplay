@@ -39,6 +39,12 @@ import com.airplay.streamer.R
 import com.airplay.streamer.discovery.AirPlayDevice
 import com.airplay.streamer.engine.AudioRecordSource
 import com.airplay.streamer.engine.CaptureMethod
+import com.airplay.streamer.engine.PcmFormat
+import com.airplay.streamer.engine.encoding
+import com.airplay.streamer.engine.startChecked
+import com.airplay.streamer.engine.AudioQuality
+import com.airplay.streamer.engine.SinkFactory
+import com.airplay.streamer.engine.Transport
 import com.airplay.streamer.engine.PcmSource
 import com.airplay.streamer.engine.SessionSettings
 import com.airplay.streamer.engine.SessionState
@@ -253,7 +259,7 @@ class AudioCaptureService : Service() {
         scope.launch {
             try {
                 pendingConsentDevice = device
-                val s = startSession() ?: return@launch
+                val s = startSession(device) ?: return@launch
                 pendingConsentDevice = null
                 withContext(Dispatchers.Main) {
                     val viaPrefs = prefs.raw.getString("pair_with_code_next", null) == device.identity
@@ -283,13 +289,17 @@ class AudioCaptureService : Service() {
     private val startMutex = kotlinx.coroutines.sync.Mutex()
 
     /** Returns the running session, creating it (once, even under concurrent connects) if needed. */
-    private suspend fun startSession(): StreamSession? = startMutex.withLock { startSessionLocked() }
+    private suspend fun startSession(device: AirPlayDevice): StreamSession? = startMutex.withLock { startSessionLocked(device) }
 
-    private suspend fun startSessionLocked(): StreamSession? {
+    private suspend fun startSessionLocked(device: AirPlayDevice): StreamSession? {
         session?.let { return it }
         standbyJob?.cancel()
         stopJob?.join()
-        val source = openSource() ?: run {
+        val quality = prefs.audioQuality
+        val pcm = prefs.preferPcm
+        val tryHd = quality != AudioQuality.STANDARD && !pcm && Build.VERSION.SDK_INT >= 31 &&
+            SinkFactory.transportFor(device, true, prefs.transportOverride(device.identity)) == Transport.AIRPLAY2
+        val source = openSource(tryHd) ?: run {
             LogServer.log("No capture source available (need consent or Shizuku)")
             pendingConsentDevice?.let { device ->
                 // Shizuku capture failed and there's no projection yet: ask for consent
@@ -309,7 +319,9 @@ class AudioCaptureService : Service() {
         }
         val settings = SessionSettings(
             latencyMs = prefs.latencyMs.coerceIn(150, 4000),
-            preferPcm = prefs.preferPcm,
+            quality = quality,
+            captureFormat = source.format,
+            preferPcm = pcm,
             preferAirPlay2 = prefs.preferAirPlay2,
             senderName = prefs.senderName,
             clockMode = prefs.clockMode,
@@ -337,24 +349,27 @@ class AudioCaptureService : Service() {
         return s
     }
 
-    private suspend fun openSource(): PcmSource? {
+    private suspend fun openSource(tryHd: Boolean): PcmSource? {
+        val formats = if (tryHd) listOf(PcmFormat.HD, PcmFormat.CD) else listOf(PcmFormat.CD)
         if (prefs.useShizukuCapture && Build.VERSION.SDK_INT >= 33) {
             val svc = ShizukuManager.awaitPrivileged(1500)
             if (svc != null) {
-                try {
+                for (mode in formats) try {
                     val keepLocal = !prefs.silencePhone
-                    val pfd = try {
+                    val pfd = if (mode == PcmFormat.HD) {
+                        svc.startHdCapture(keepLocal, prefs.captureUsages)
+                    } else try {
                         svc.startCaptureForUsages(keepLocal, prefs.captureUsages)
                     } catch (e: Exception) {
                         svc.startCapture(keepLocal) // older helper process
                     }
                     shizukuPipe = pfd
                     reroutedCapture = !keepLocal
-                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), if (keepLocal) CaptureMethod.SHIZUKU else CaptureMethod.REROUTE) {
+                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), if (keepLocal) CaptureMethod.SHIZUKU else CaptureMethod.REROUTE, mode) {
                         runCatching { svc.stopCapture() }
                     }
                 } catch (e: Exception) {
-                    LogServer.log("Shizuku capture failed, falling back to MediaProjection: ${e.message}")
+                    LogServer.log("Shizuku ${mode.label} unavailable: ${e.message}")
                 }
             } else if (ShizukuManager.status.value == ShizukuManager.Status.READY) {
                 // Shizuku runs and we have permission, but its helper never handed the service over:
@@ -369,30 +384,34 @@ class AudioCaptureService : Service() {
         }
         reroutedCapture = false
         val projection = mediaProjection ?: return null
-        return try {
+        for (mode in formats) try {
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .apply { prefs.captureUsages.forEach { addMatchingUsage(it) } }
                 .build()
             val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(44100)
+                .setEncoding(mode.encoding)
+                .setSampleRate(mode.rate)
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build()
-            val minBuffer = AudioRecord.getMinBufferSize(44100, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val minBuffer = AudioRecord.getMinBufferSize(mode.rate, AudioFormat.CHANNEL_IN_STEREO, mode.encoding)
+            check(minBuffer > 0) { "Unsupported recording buffer size" }
             @SuppressLint("MissingPermission")
             val record = AudioRecord.Builder()
                 .setAudioPlaybackCaptureConfig(config)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuffer, 44100 * 4 / 5)) // ~200 ms
+                .setBufferSizeInBytes(maxOf(minBuffer, mode.rate * mode.frameBytes / 5)) // ~200 ms
                 .build()
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
+            try {
+                record.startChecked(mode)
+                return AudioRecordSource(record, CaptureMethod.PROJECTION, mode)
+            } catch (e: Exception) {
                 record.release()
-                null
-            } else AudioRecordSource(record, CaptureMethod.PROJECTION)
+                throw e
+            }
         } catch (e: Exception) {
-            LogServer.log("Playback capture unavailable: ${e.message}")
-            null
+            LogServer.log("Playback capture ${mode.label} unavailable: ${e.message}")
         }
+        return null
     }
 
     private fun onSessionStarted(s: StreamSession) {
@@ -808,7 +827,7 @@ class AudioCaptureService : Service() {
             CaptureMethod.PROJECTION -> R.string.capture_projection
             null -> R.string.streaming_notification_text
         }
-        return localized.getString(label)
+        return listOfNotNull(localized.getString(label), st.format?.let { localized.getString(it.labelRes) }).joinToString(" · ")
     }
 
     private fun createChannels() {

@@ -83,10 +83,12 @@ object SinkFactory {
         pinProvider: ((String) -> String?)? = null,
         forcePin: Boolean = false,
         clockMode: ClockMode = ClockMode.AUTO,
+        quality: AudioQuality = AudioQuality.STANDARD,
+        hdContext: StreamContext? = null,
     ): AudioSink = when (transport) {
         Transport.AIRPLAY2 -> AirPlay2Sink(
             device.host, device.port, device.displayName, device.features, senderName, preferPcm,
-            device.identity, hapStore, pinProvider, forcePin, usePtp(device, clockMode),
+            device.identity, hapStore, pinProvider, forcePin, usePtp(device, clockMode), quality, hdContext,
         )
         Transport.RAOP -> RaopSink(device.host, device.raopPort ?: device.port, device.displayName, device.features, preferPcm, password)
         Transport.UNSUPPORTED -> throw SinkException(SinkError.UNSUPPORTED, "${device.displayName} requires FairPlay, which isn't supported")

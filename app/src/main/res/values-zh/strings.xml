@@ -37,7 +37,6 @@
     <string name="audio_delay_label">音频延迟：%s 毫秒（用于与其他音箱或视频同步）</string>
     <string name="alert_speakers_lost">无法连接音箱，请检查 Wi-Fi。投放已停止，播放已暂停。</string>
     <string name="speakers_action">音箱</string>
-    <string name="lossless">无损</string>
     <string name="speaker_status_pin">需要配对码 · 点按输入</string>
     <string name="pin_title">与 %s 配对</string>
     <string name="pin_message">请输入电视或音箱上显示的配对码，或你在设备上设置的 AirPlay 密码。只需输入一次。</string>
@@ -115,7 +114,8 @@
     <string name="streaming">音频投放</string>
     <string name="latency">延迟</string>
     <string name="latency_desc">调整音箱相对手机的播放延迟。延迟越低，响应越快；延迟越高，Wi-Fi 拥堵时越不易卡顿。下次投放生效。</string>
-    <string name="alac">无损压缩（ALAC）</string>
+    <string name="audio_quality">音质</string>
+    <string name="alac">ALAC 压缩</string>
     <string name="alac_desc">音质不变，Wi-Fi 流量减半。仅在接收设备工作异常时关闭。</string>
     <string name="prefer_ap2">优先使用 AirPlay 2</string>
     <string name="prefer_ap2_desc">音箱同时支持两种协议时使用 AirPlay 2。AirPlay 1 更简单，兼容的设备更多。</string>
@@ -193,6 +193,8 @@
     <string name="shizuku_name">Shizuku</string>
     <string name="skip_steps">在手机上开启 USB 调试，连接电脑后执行以下命令：\n\n%1$s\n\n此后 Android 将自动允许采集音频。重启后仍有效，重装应用后需重新设置。</string>
     <string name="commands_help">发送广播（指定包名 com.airplay.streamer）或启动 Activity，支持以下操作：\ncom.airplay.streamer.action.START   device = 音箱名称（多个用英文逗号分隔，省略则使用上次的音箱）\ncom.airplay.streamer.action.STOP    device = 可选，仅停止指定音箱的投放\ncom.airplay.streamer.action.TOGGLE\ncom.airplay.streamer.action.SET_VOLUME   volume = 0–100，device 可选\n\nADB 示例：\nadb shell am broadcast -p com.airplay.streamer -a com.airplay.streamer.action.START --es device \"Kitchen\"\n\n未使用 Shizuku 时，请通过 Activity 发送（Home Assistant 的 command_activity 或 am start），以便显示采集授权提示。\n\n结果通过 com.airplay.streamer.action.RESULT 广播返回（action、success、message）。</string>
+    <string name="quality_desc">下次投放生效。仅当手机和音箱均支持时才能发送 24 位 / 48 kHz，否则使用 16 位 / 44.1 kHz。</string>
+    <string name="quality_auto">自动</string>
     <string name="clock_summary">%1$s · %2$s</string>
     <string name="language">语言</string>
     <string name="language_system">跟随系统</string>
@@ -218,6 +220,10 @@
     <string name="info_encryption">加密方式：et=%1$s</string>
     <string name="info_codecs">编解码器：cn=%1$s</string>
     <string name="info_status">状态：%1$s</string>
+    <string name="speaker_quality">音质 · %1$s</string>
+    <string name="speaker_bitrate">发送码率 · %1$s kbps</string>
+    <string name="info_formats">采集 · %1$s\n发送 · %2$s %3$s</string>
+    <string name="info_stats">%1$s · %2$s · 已发送 %3$d 个包 · 重传 %4$d 个</string>
     <string name="info_unsupported">不支持</string>
     <string name="error_failed">连接失败</string>
     <string name="error_busy">音箱正忙</string>
@@ -228,6 +234,8 @@
     <string name="capture_shizuku">Shizuku 音频采集</string>
     <string name="capture_reroute">Shizuku 音频重定向</string>
     <string name="capture_projection">MediaProjection 音频采集</string>
+    <string name="pcm_cd">16 位 / 44.1 kHz</string>
+    <string name="pcm_hd">24 位 / 48 kHz</string>
     <string name="logs_title">centuryplay 日志</string>
     <string name="logs_heading">%1$s（每 2 秒自动刷新）</string>
 </resources>

@@ -37,7 +37,6 @@
     <string name="audio_delay_label">audio delay: %s ms (sync this speaker with others or with video)</string>
     <string name="alert_speakers_lost">streaming stopped: the speakers can\'t be reached (left the wi-fi?). playback was paused.</string>
     <string name="speakers_action">speakers</string>
-    <string name="lossless">lossless</string>
     <string name="speaker_status_pin">code needed · tap to enter</string>
     <string name="pin_title">pair with %s</string>
     <string name="pin_message">enter the code shown on the tv/speaker, or the airplay password you set on it. you only need to do this once.</string>
@@ -124,7 +123,8 @@
     <string name="streaming">streaming</string>
     <string name="latency">latency</string>
     <string name="latency_desc">how far behind the phone the speakers play. lower = snappier, higher = fewer dropouts on busy wi-fi. applies to the next stream.</string>
-    <string name="alac">lossless compression (alac)</string>
+    <string name="audio_quality">audio quality</string>
+    <string name="alac">ALAC compression</string>
     <string name="alac_desc">halves wi-fi usage with no quality loss. turn off only for receivers that misbehave.</string>
     <string name="prefer_ap2">prefer airplay 2</string>
     <string name="prefer_ap2_desc">use airplay 2 for speakers that support both. airplay 1 is simpler and works with more receivers.</string>
@@ -202,6 +202,8 @@
     <string name="shizuku_name">Shizuku</string>
     <string name="skip_steps">connect the phone to a computer with usb debugging on and run:\n\n%1$s\n\nandroid will then allow audio capture without asking (it survives reboots, not reinstalls).</string>
     <string name="commands_help">broadcast (to package com.airplay.streamer) or activity actions:\ncom.airplay.streamer.action.START   device = speaker name (comma-separate several; none = last used)\ncom.airplay.streamer.action.STOP    device = optional, only those speakers\ncom.airplay.streamer.action.TOGGLE\ncom.airplay.streamer.action.SET_VOLUME   volume = 0-100, device = optional\n\nadb:\nadb shell am broadcast -p com.airplay.streamer -a com.airplay.streamer.action.START --es device \"Kitchen\"\n\nwithout shizuku, send it as an activity (home assistant command_activity, or am start) so the capture prompt can show.\n\nresults come back as a com.airplay.streamer.action.RESULT broadcast (action, success, message).</string>
+    <string name="quality_desc">Applies to the next stream. 24-bit / 48 kHz requires support on both devices. Otherwise, the stream uses 16-bit / 44.1 kHz.</string>
+    <string name="quality_auto">automatic</string>
     <string name="clock_summary">%1$s — %2$s</string>
     <string name="language">Language</string>
     <string name="language_system">System default</string>
@@ -228,6 +230,10 @@
     <string name="info_encryption">encryption: et=%1$s</string>
     <string name="info_codecs">codecs: cn=%1$s</string>
     <string name="info_status">status: %1$s</string>
+    <string name="speaker_quality">audio quality · %1$s</string>
+    <string name="speaker_bitrate">audio bitrate · %1$s kbps</string>
+    <string name="info_formats">capture · %1$s\nsend · %2$s %3$s</string>
+    <string name="info_stats">%1$s · %2$s · %3$d pkts · %4$d resent</string>
     <string name="info_unsupported">unsupported</string>
     <string name="error_failed">connection failed</string>
     <string name="error_busy">speaker busy</string>
@@ -238,6 +244,8 @@
     <string name="capture_shizuku">Shizuku capture</string>
     <string name="capture_reroute">Shizuku reroute</string>
     <string name="capture_projection">MediaProjection capture</string>
+    <string name="pcm_cd">16-bit / 44.1 kHz</string>
+    <string name="pcm_hd">24-bit / 48 kHz</string>
     <string name="logs_title">centuryplay logs</string>
     <string name="logs_heading">%1$s (auto-refresh 2s)</string>
 </resources>

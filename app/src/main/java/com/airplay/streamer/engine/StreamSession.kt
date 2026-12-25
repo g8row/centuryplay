@@ -22,13 +22,17 @@ data class SpeakerState(
     val volume: Float,
     val transport: Transport = Transport.RAOP,
     val error: SinkError? = null,
-    val stats: String = "",
+    val stats: PacketStats? = null,
+    val captureFormat: PcmFormat? = null,
+    // Session choice stays fixed even if settings change for the next stream.
+    val quality: AudioQuality? = null,
 )
 
 data class SessionState(
     val capturing: Boolean = false,
     val speakers: List<SpeakerState> = emptyList(),
     val source: CaptureMethod? = null,
+    val format: PcmFormat? = null,
 ) {
     val isStreaming: Boolean get() = capturing && speakers.any { it.status == SpeakerStatus.PLAYING }
     val activeSpeakers: List<SpeakerState> get() = speakers.filter { it.status != SpeakerStatus.FAILED }
@@ -36,6 +40,8 @@ data class SessionState(
 }
 
 data class SessionSettings(
+    val quality: AudioQuality = AudioQuality.STANDARD,
+    val captureFormat: PcmFormat = PcmFormat.CD,
     val latencyMs: Int = 2000,
     val preferPcm: Boolean = false,
     val preferAirPlay2: Boolean = false,
@@ -88,7 +94,7 @@ class StreamSession(
         }
     }
 
-    val engine = StreamEngine(settings.latencyMs)
+    val engine = StreamEngine(settings.latencyMs, settings.captureFormat)
 
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -99,6 +105,7 @@ class StreamSession(
         @Volatile var volume: Float = 0.5f
         @Volatile var removed = false
         @Volatile var forcedTransport: Transport? = null
+        var standardOnly = false
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -114,7 +121,7 @@ class StreamSession(
     fun start(source: PcmSource) {
         engine.onSourceEnded = { onSourceEnded?.invoke() }
         engine.start(source)
-        _state.update { it.copy(capturing = true, source = source.method) }
+        _state.update { it.copy(capturing = true, source = source.method, format = engine.format) }
         scope.launch {
             var lostSince = 0L
             while (isActive && engine.isRunning) {
@@ -170,7 +177,9 @@ class StreamSession(
         val device = entry.device
         var attempt = 0
         while (scope.isActive && !entry.removed) {
-            val transport = entry.forcedTransport ?: SinkFactory.transportFor(device, settings.preferAirPlay2, transportOverrideFor(device.identity))
+            val transport = entry.forcedTransport ?: SinkFactory.transportFor(
+                device, settings.preferAirPlay2 || engine.format == PcmFormat.HD, transportOverrideFor(device.identity)
+            )
             setSpeaker(device, if (attempt == 0 && initial) SpeakerStatus.CONNECTING else SpeakerStatus.RECONNECTING, entry.volume, transport)
             val usePin = forcePin.remove(device.identity)
             val sink = try {
@@ -180,6 +189,8 @@ class StreamSession(
                     pinProvider = { requestPin(device, entry.volume) },
                     forcePin = usePin,
                     clockMode = settings.clockMode,
+                    quality = settings.quality,
+                    hdContext = engine.context.takeIf { it.format == PcmFormat.HD && !entry.standardOnly },
                 )
             } catch (e: SinkException) {
                 LogServer.log("Speaker ${device.displayName} can't be used: ${e.message}")
@@ -189,7 +200,7 @@ class StreamSession(
             try {
                 // The first AirPlay 2 sync packet can be sent from connect().
                 sink.offsetMs = offsetFor(device.identity)
-                sink.connect(engine.context)
+                sink.connect(engine.standard)
                 if (entry.removed) {
                     runCatching { sink.disconnect() }
                     return
@@ -221,6 +232,11 @@ class StreamSession(
                         setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error); return
                     }
                     SinkError.PROTOCOL -> {
+                        if (sink.wireFormat == PcmFormat.HD && !entry.standardOnly) {
+                            entry.standardOnly = true
+                            LogServer.log("${device.displayName}: HD setup failed, retrying 16-bit / 44.1 kHz")
+                            continue
+                        }
                         // A handshake we can't complete: try the device's other protocol once.
                         val alt = if (entry.forcedTransport == null) SinkFactory.alternative(device, transport) else null
                         if (alt != null) {
@@ -313,12 +329,14 @@ class StreamSession(
 
     private fun setSpeaker(
         device: AirPlayDevice, status: SpeakerStatus, volume: Float, transport: Transport,
-        error: SinkError? = null, stats: String = "",
+        error: SinkError? = null, stats: PacketStats? = null,
     ) {
         val entry = entries[device.identity]
         if (entry == null || entry.removed) return
         val sp = SpeakerState(
-            device.identity, device.displayName, status, volume, transport, error, stats
+            device.identity, device.displayName, status, volume, transport, error, stats,
+            captureFormat = engine.format.takeIf { status == SpeakerStatus.PLAYING },
+            quality = settings.quality.takeIf { status == SpeakerStatus.PLAYING },
         )
         _state.update { s ->
             val others = s.speakers.filterNot { it.identity == device.identity }
@@ -334,6 +352,7 @@ class StreamSession(
         entries.clear()
         sinks.forEach { it.listener = null; runCatching { it.disconnect() } }
         engine.context.release()
+        if (engine.standard !== engine.context) engine.standard.release()
         _state.value = SessionState()
     }
 

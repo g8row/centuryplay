@@ -97,7 +97,7 @@ class SpeakerAdapter(
             itemView.alpha = if (row.supported) 1f else 0.5f
 
             subtitle.text = when {
-                st != null -> ctx.getString(st.statusLabel())
+                st != null -> st.formatSummary(ctx) ?: ctx.getString(st.statusLabel())
                 !row.supported -> ctx.getString(R.string.speaker_unsupported)
                 else -> describe(row)
             }
@@ -169,6 +169,17 @@ class SpeakerAdapter(
                 if (a.device == b.device && a.transport == b.transport) PAYLOAD_STATE else null
         }
     }
+}
+
+internal fun SpeakerState.formatSummary(context: android.content.Context): String? {
+    val output = stats ?: return null
+    val input = captureFormat ?: return null
+    val formats = context.getString(
+        R.string.info_formats, context.getString(input.labelRes), output.codec, context.getString(output.format.labelRes)
+    )
+    val tier = quality?.let { context.getString(R.string.speaker_quality, context.getString(it.labelRes)) }
+    val bitrate = context.getString(R.string.speaker_bitrate, output.bitrateKbps?.toString() ?: "—")
+    return listOfNotNull(tier, formats, bitrate).joinToString("\n")
 }
 
 internal fun SpeakerState.statusLabel(): Int = when (status) {

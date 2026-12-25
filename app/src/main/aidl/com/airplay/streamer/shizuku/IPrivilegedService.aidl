@@ -19,4 +19,7 @@ interface IPrivilegedService {
 
     // Like startCapture, but only for the given AudioAttributes usages.
     ParcelFileDescriptor startCaptureForUsages(boolean keepLocalPlayback, in int[] usages) = 5;
+
+    // Success guarantees packed 24-bit little-endian stereo at 48 kHz.
+    ParcelFileDescriptor startHdCapture(boolean keepLocalPlayback, in int[] usages) = 6;
 }

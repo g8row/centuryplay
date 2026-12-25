@@ -2,6 +2,8 @@ package com.airplay.streamer.raop
 
 import com.airplay.streamer.engine.AudioPacket
 import com.airplay.streamer.engine.AudioSink
+import com.airplay.streamer.engine.PacketStats
+import com.airplay.streamer.engine.AudioBitrate
 import com.airplay.streamer.engine.SinkError
 import com.airplay.streamer.engine.SinkException
 import com.airplay.streamer.engine.StreamContext
@@ -96,7 +98,7 @@ class RaopSink(
     private var aesCipher: Cipher? = null
 
     private val codecs = txt["cn"]?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.toSet()
-    val useAlac: Boolean = !(preferPcm && (codecs == null || 0 in codecs)) && (codecs == null || 1 in codecs)
+    override val useAlac: Boolean = !(preferPcm && (codecs == null || 0 in codecs)) && (codecs == null || 1 in codecs)
 
     private val metadataTypes = txt["md"]?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.toSet() ?: emptySet()
     private var lastMetadata: TrackMetadata? = null
@@ -105,7 +107,7 @@ class RaopSink(
     // Stats
     private val packetsSent = AtomicLong()
     private val packetsResent = AtomicLong()
-    private val bytesSent = AtomicLong()
+    private val bitrate = AudioBitrate()
     private var receiverLatency: Int? = null
 
     override fun connect(context: StreamContext) {
@@ -255,9 +257,10 @@ class RaopSink(
         firstPacket = false
         backlog[seq and (BACKLOG - 1)] = rtpPacket
         try {
-            audioSocket?.send(DatagramPacket(rtpPacket, rtpPacket.size, address, serverAudioPort))
+            val socket = audioSocket ?: return
+            socket.send(DatagramPacket(rtpPacket, rtpPacket.size, address, serverAudioPort))
             packetsSent.incrementAndGet()
-            bytesSent.addAndGet(rtpPacket.size.toLong())
+            bitrate.record(payload.size)
         } catch (e: Exception) {
             if (running) LogServer.d(TAG, "audio send failed: ${e.message}")
         }
@@ -480,9 +483,9 @@ class RaopSink(
         runCatching { timingSocket?.close() }
     }
 
-    override fun stats(): String {
+    override fun stats(): PacketStats {
         val codec = if (useAlac) (if (context.alacEncoder.isNative) "ALAC" else "ALAC(raw)") else "PCM"
-        return "$codec · ${packetsSent.get()} pkts · ${packetsResent.get()} resent"
+        return PacketStats(codec, wireFormat, packetsSent.get(), packetsResent.get(), bitrate.sampleKbps())
     }
 
     companion object {

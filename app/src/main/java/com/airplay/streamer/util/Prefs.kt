@@ -1,5 +1,6 @@
 package com.airplay.streamer.util
 
+import com.airplay.streamer.engine.AudioQuality
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -10,6 +11,10 @@ class Prefs(context: Context) {
     private val app = context.applicationContext
     val raw: SharedPreferences = app.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     private val secrets: SharedPreferences = app.getSharedPreferences("airplay_secrets", Context.MODE_PRIVATE)
+
+    var audioQuality: AudioQuality
+        get() = AudioQuality.values().firstOrNull { it.name == raw.getString("audio_quality", null) } ?: AudioQuality.AUTO
+        set(v) = raw.edit().putString("audio_quality", v.name).apply()
 
     var latencyMs: Int
         get() = raw.getInt("latency_ms", 200)
