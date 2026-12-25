@@ -41,7 +41,6 @@
     <string name="pin_title">pair with %s</string>
     <string name="pin_message">enter the code shown on the tv/speaker, or the airplay password you set on it. you only need to do this once.</string>
     <string name="pin_hint">code or password</string>
-    <string name="pin_message_mac_password">this mac requires its airplay password (system settings → general → airdrop &amp; handoff → airplay receiver). a code may flash on the mac, but it\'s the password that works.</string>
     <string name="pair_with_code">pair with code</string>
     <string name="forget_pairing">forget pairing</string>
     <string name="protocol_label">protocol</string>
@@ -127,7 +126,7 @@
     <string name="alac">ALAC compression</string>
     <string name="alac_desc">halves wi-fi usage with no quality loss. turn off only for receivers that misbehave.</string>
     <string name="prefer_ap2">prefer airplay 2</string>
-    <string name="prefer_ap2_desc">use airplay 2 for speakers that support both. airplay 1 is simpler and works with more receivers.</string>
+    <string name="prefer_ap2_desc">Prefer AirPlay 2 when both protocols are available. When off, prefer AirPlay 1 if the receiver advertises RSA support.</string>
     <string name="games">stream game sounds</string>
     <string name="games_desc">off: games keep playing on the phone while music goes to the speakers. applies to the next stream.</string>
     <string name="metadata">show track info on speakers</string>
@@ -181,7 +180,7 @@
     <string name="tile_help">pull down quick settings → edit (pencil) → drag the airplay tile in</string>
     <string name="widget_desc">one-tap play/stop on your usual speakers</string>
     <string name="widget_help">long-press your home screen → widgets → centuryplay</string>
-    <string name="clock_auto">ptp for sonos and shairport-sync, ntp for the rest</string>
+    <string name="clock_auto">Prefer advertised PTP, otherwise use NTP.</string>
     <string name="clock_ntp">ntp for every airplay 2 speaker</string>
     <string name="clock_ptp">ptp for every speaker that supports it (experimental)</string>
     <string name="commands_desc">how to send them from home assistant, tasker or adb</string>

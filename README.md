@@ -175,7 +175,7 @@ see [docs/airplay_protocol.md](docs/AIRPLAY_PROTOCOL.md) for detailed protocol d
 | receiver | protocol | status | notes |
 |----------|----------|--------|-------|
 | shairport-sync 4.x (airplay 1 build) | airplay 1 | verified | alac, metadata, multi-room |
-| shairport-sync 4.x (airplay 2 build) | airplay 1 | verified | its airplay 2 mode is ptp-only, so centuryplay uses its airplay 1 endpoint |
+| shairport-sync 4.x (airplay 2 build) | airplay 1 | verified | automatic selection depends on advertised capabilities and user preferences |
 | macos airplay receiver | airplay 2 | connects | the mac asks to accept each new sender (15 s) |
 | airport express | airplay 1 | expected to work | |
 | homepod / apple tv (transient pairing) | airplay 2 | expected to work | pyatv-compatible path |

@@ -87,12 +87,8 @@ class RaopSink(
     private val backlog = arrayOfNulls<ByteArray>(BACKLOG)
 
     // Encryption
-    private val encryptionTypes = RaopCapabilities.encryptionTypes(txt).ifEmpty { setOf(0, 1) }
-    // Kodi's libshairplay advertises et=0,1 but only sets up its RTP receiver when ANNOUNCE
-    // carries rsaaeskey/aesiv; without them it drops the connection at SETUP (issue #12).
-    private val isShairplay = (txt["am"] ?: "").let { it.startsWith("Kodi") || it.startsWith("Xbmc") }
-    private val useRsa = 1 in encryptionTypes && (0 !in encryptionTypes || isShairplay)
-    private val mfiAuthUpfront = 4 in encryptionTypes && (txt["am"] ?: "").startsWith("AirPort")
+    private val encryptionTypes = RaopCapabilities.encryptionTypes(txt)
+    private val useRsa = RaopCapabilities.supportsRsa(txt)
     private var aesKey: ByteArray? = null
     private var aesIv: ByteArray? = null
     private var aesCipher: Cipher? = null
@@ -119,7 +115,6 @@ class RaopSink(
                 "OPTIONS", "*", mapOf("Apple-Challenge" to Base64.getEncoder().withoutPadding().encodeToString(Random.nextBytes(16)))
             )
             checkAuth(options)
-            if (mfiAuthUpfront) authSetup()
 
             audioSocket = DatagramSocket()
             controlSocket = DatagramSocket()
@@ -127,8 +122,8 @@ class RaopSink(
             startTimingResponder()
 
             var announce = rtsp.request("ANNOUNCE", uri(), mapOf("Content-Type" to "application/sdp"), buildSdp().toByteArray(Charsets.UTF_8))
-            if (announce.code == 403 && 4 in encryptionTypes && !mfiAuthUpfront) {
-                // Some et=4 receivers (Denon, per OwnTone raop.c) refuse ANNOUNCE until auth-setup.
+            if (announce.code == 403 && 4 in encryptionTypes) {
+                // Some et=4 receivers refuse ANNOUNCE until auth-setup.
                 authSetup()
                 announce = rtsp.request("ANNOUNCE", uri(), mapOf("Content-Type" to "application/sdp"), buildSdp().toByteArray(Charsets.UTF_8))
             }

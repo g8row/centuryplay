@@ -1,6 +1,7 @@
 package com.airplay.streamer.airplay2
 
 import com.airplay.streamer.engine.AudioQuality
+import com.airplay.streamer.engine.ClockMode
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -42,5 +43,14 @@ class RealtimePolicyTest {
         assertNull(RealtimePolicy.select(AudioQuality.AUTO, 1 shl 22, true, false))
         assertEquals(0x800, RealtimePolicy.select(AudioQuality.HD, 0x800, true, false))
         assertEquals(0x40000, RealtimePolicy.select(AudioQuality.AUTO, 0x40000, false, true))
+    }
+
+    @Test fun autoUsesAdvertisedPtpButHonoursManualClock() {
+        val advertised = AirPlay2Capabilities.supportsPtp(mapOf("features" to "0x0,0x200"))
+        assertTrue(advertised)
+        assertTrue(RealtimePolicy.preferPtp(ClockMode.AUTO, advertised))
+        assertFalse(RealtimePolicy.preferPtp(ClockMode.NTP, advertised))
+        assertFalse(RealtimePolicy.preferPtp(ClockMode.AUTO, false))
+        assertFalse(RealtimePolicy.preferPtp(ClockMode.PTP, false))
     }
 }

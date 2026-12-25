@@ -41,7 +41,6 @@
     <string name="pin_title">与 %s 配对</string>
     <string name="pin_message">请输入电视或音箱上显示的配对码，或你在设备上设置的 AirPlay 密码。只需输入一次。</string>
     <string name="pin_hint">配对码或密码</string>
-    <string name="pin_message_mac_password">这台 Mac 需要 AirPlay 密码（系统设置 → 通用 → 隔空投送与接力 → 隔空播放接收器）。即使屏幕上短暂显示配对码，也请使用密码。</string>
     <string name="pair_with_code">使用配对码配对</string>
     <string name="forget_pairing">取消配对</string>
     <string name="protocol_label">协议</string>
@@ -118,7 +117,7 @@
     <string name="alac">ALAC 压缩</string>
     <string name="alac_desc">音质不变，Wi-Fi 流量减半。仅在接收设备工作异常时关闭。</string>
     <string name="prefer_ap2">优先使用 AirPlay 2</string>
-    <string name="prefer_ap2_desc">音箱同时支持两种协议时使用 AirPlay 2。AirPlay 1 更简单，兼容的设备更多。</string>
+    <string name="prefer_ap2_desc">同时支持两种协议时优先使用 AirPlay 2。关闭后，若音箱声明支持 RSA 加密的 AirPlay 1，则优先使用 AirPlay 1。</string>
     <string name="games">投放游戏音效</string>
     <string name="games_desc">关闭后，音乐投放到音箱，游戏音效仍由手机播放。下次投放生效。</string>
     <string name="metadata">在音箱上显示曲目信息</string>
@@ -172,7 +171,7 @@
     <string name="tile_help">下拉打开快捷设置 → 点按编辑（铅笔图标）→ 拖入 AirPlay 图块</string>
     <string name="widget_desc">一键开始或停止向常用音箱投放</string>
     <string name="widget_help">长按桌面 → 小组件 → centuryplay</string>
-    <string name="clock_auto">Sonos 和 shairport-sync 使用 PTP，其他音箱使用 NTP</string>
+    <string name="clock_auto">音箱声明支持 PTP 时优先使用 PTP，否则使用 NTP。</string>
     <string name="clock_ntp">所有 AirPlay 2 音箱均使用 NTP</string>
     <string name="clock_ptp">所有支持 PTP 的音箱均使用 PTP（实验性功能）</string>
     <string name="commands_desc">了解如何通过 Home Assistant、Tasker 或 ADB 发送命令</string>

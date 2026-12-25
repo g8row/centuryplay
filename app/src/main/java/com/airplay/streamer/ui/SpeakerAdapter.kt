@@ -75,7 +75,7 @@ class SpeakerAdapter(
         fun bind(row: SpeakerRow) {
             current = row
             name.text = row.device.displayName.lowercase()
-            icon.setImageResource(iconFor(row.device))
+            icon.setImageResource(R.drawable.ic_speaker)
             bindState(row)
         }
 
@@ -136,31 +136,7 @@ class SpeakerAdapter(
     companion object {
         private const val PAYLOAD_STATE = "state"
 
-        fun iconFor(device: AirPlayDevice): Int {
-            val model = (device.features["am"] ?: device.features["model"] ?: "").lowercase()
-            return when {
-                model.startsWith("appletv") -> R.drawable.ic_tv
-                model.startsWith("audioaccessory") -> R.drawable.ic_homepod
-                model.startsWith("macbook") || model.startsWith("imac") || model.startsWith("mac") -> R.drawable.ic_computer
-                else -> R.drawable.ic_speaker
-            }
-        }
-
-        fun prettyModel(model: String?): String? {
-            val m = model?.lowercase() ?: return null
-            return when {
-                m.startsWith("appletv") -> "apple tv"
-                m.startsWith("audioaccessory1") -> "homepod"
-                m.startsWith("audioaccessory5") -> "homepod mini"
-                m.startsWith("audioaccessory6") -> "homepod"
-                m.startsWith("airport") -> "airport express"
-                m.startsWith("macbook") -> "macbook"
-                m.startsWith("mac") || m.startsWith("imac") -> "mac"
-                m.contains("shairport") -> "shairport-sync"
-                m.contains("sonos") -> "sonos"
-                else -> null
-            }
-        }
+        fun prettyModel(model: String?): String? = model?.trim()?.takeIf { it.isNotEmpty() }
 
         private val Diff = object : DiffUtil.ItemCallback<SpeakerRow>() {
             override fun areItemsTheSame(a: SpeakerRow, b: SpeakerRow) = a.device.identity == b.device.identity

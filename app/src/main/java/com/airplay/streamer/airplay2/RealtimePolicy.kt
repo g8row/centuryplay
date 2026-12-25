@@ -1,6 +1,7 @@
 package com.airplay.streamer.airplay2
 
 import com.airplay.streamer.engine.AudioQuality
+import com.airplay.streamer.engine.ClockMode
 import com.airplay.streamer.engine.PcmFormat
 
 internal object RealtimePolicy {
@@ -17,4 +18,7 @@ internal object RealtimePolicy {
             else -> null
         }
     }
+
+    fun preferPtp(mode: ClockMode, advertised: Boolean) =
+        mode != ClockMode.NTP && advertised
 }

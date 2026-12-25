@@ -106,6 +106,7 @@ class StreamSession(
         @Volatile var removed = false
         @Volatile var forcedTransport: Transport? = null
         var standardOnly = false
+        var retryNtp = false
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -188,7 +189,7 @@ class StreamSession(
                     hapStore = hapStore,
                     pinProvider = { requestPin(device, entry.volume) },
                     forcePin = usePin,
-                    clockMode = settings.clockMode,
+                    clockMode = if (entry.retryNtp) ClockMode.NTP else settings.clockMode,
                     quality = settings.quality,
                     hdContext = engine.context.takeIf { it.format == PcmFormat.HD && !entry.standardOnly },
                 )
@@ -235,6 +236,13 @@ class StreamSession(
                         if (sink.wireFormat == PcmFormat.HD && !entry.standardOnly) {
                             entry.standardOnly = true
                             LogServer.log("${device.displayName}: HD setup failed, retrying 16-bit / 44.1 kHz")
+                            continue
+                        }
+                        if (transport == Transport.AIRPLAY2 && settings.clockMode == ClockMode.AUTO &&
+                            !entry.retryNtp &&
+                            SinkFactory.usePtp(device, settings.clockMode)) {
+                            entry.retryNtp = true
+                            LogServer.log("${device.displayName}: PTP setup failed, retrying NTP")
                             continue
                         }
                         // A handshake we can't complete: try the device's other protocol once.
