@@ -697,35 +697,47 @@ class AudioCaptureService : Service() {
         prefs.raw.edit().remove(KEY_RESTORE_VOLUME).apply()
     }
 
-    /**
-     * Fallback for volume keys that reach the phone's music stream instead of our remote
-     * session (e.g. while an app forces the music stream): each step is applied to the
-     * speakers and the phone index is returned to its baseline: mid-scale when audio is
-     * rerouted, otherwise near-silent (index 1 for 50+ step TVs, 0 otherwise). The original
-     * phone volume is restored afterward.
-     */
+    /** Fallback when the system sends keys to STREAM_MUSIC instead of our remote session. */
     private fun registerVolumeReceiver(s: StreamSession) {
         if (!prefs.volumeKeysControlSpeakers) return
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        // Android 17 sends the keys to the music stream, not our remote session, while the
-        // music app itself is playing (MediaSessionService, b/432003816). Rerouted audio is
-        // recorded at full volume, so the phone index is free to serve as the key sensor.
-        val baseline = if (reroutedCapture) {
+        val mirror = if (reroutedCapture) {
             if (savedMusicVolume < 0) {
                 savedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                 prefs.raw.edit().putInt(KEY_RESTORE_VOLUME, savedMusicVolume).apply()
             }
-            (max / 2).also { runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) } }
+            ReroutedVolumeMirror(max)
         } else {
             if (savedMusicVolume < 0) return
-            VolumeKeyPolicy.parkedIndex(max)
+            null
         }
+        fun syncVolume() {
+            if (session !== s || s.deviceIdentities.isEmpty()) return
+            mirror?.sync(
+                s.groupVolume,
+                readPhone = { am.getStreamVolume(AudioManager.STREAM_MUSIC) },
+                writePhone = { runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) } },
+                writeGroup = { setGroupVolume(it) },
+            )
+        }
+        // Background broadcasts can arrive a second late. Sample the live index as well,
+        // on the same thread as the receiver, so a delayed intent cannot replay old steps.
+        if (mirror != null) sessionJobs += scope.launch(Dispatchers.Main) {
+            while (isActive && session === s) {
+                syncVolume()
+                delay(80)
+            }
+        }
+        // MediaProjection still plays locally, so keep the phone silenced in that mode.
+        val baseline = VolumeKeyPolicy.parkedIndex(max)
         var lastDirection = 0
         var lastAt = 0L
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+                if (session !== s) return
+                if (mirror != null) return syncVolume()
                 val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                 if (value < 0 || value == baseline) return
                 runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, baseline, 0) }
