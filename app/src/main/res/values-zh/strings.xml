@@ -5,7 +5,7 @@
     <string name="searching_hint">请确保手机和音箱连接到同一 Wi-Fi 网络</string>
     <string name="start_streaming">投放</string>
     <string name="stop_streaming">停止</string>
-    <string name="streaming_notification_title">正在 %s 上播放</string>
+    <string name="streaming_notification_title">已连接 %s</string>
     <string name="streaming_notification_text">正在投放手机音频</string>
     <string name="standby_title">AirPlay 已就绪</string>
     <string name="standby_text">点按音箱即可投放</string>
@@ -22,8 +22,8 @@
     <string name="alert_need_consent">请打开 centuryplay 并允许采集音频</string>
     <string name="alert_shizuku_unresponsive">Shizuku 无响应，已改用屏幕捕获。请强行停止 Shizuku，重新打开后再连接。</string>
     <string name="alert_auto_stopped">已连续 %d 分钟无声，投放已停止</string>
-    <string name="alert_capture_blocked">%1$s 不允许其他应用采集其音频。可在 centuryplay 中配置 Shizuku 后再投放。</string>
-    <string name="alert_capture_blocked_hard">%1$s 的音频受数字版权管理（DRM）保护，无法采集和投放。</string>
+    <string name="alert_capture_blocked">%1$s 显示正在播放，但没有采集到声音。请检查播放状态和音频采集权限。</string>
+    <string name="alert_capture_blocked_hard">%1$s 显示正在播放，但音频重路由没有收到声音。请检查播放器和投放设置。</string>
     <string name="sleep_timer_notification">将于 %s 停止投放（睡眠定时器）</string>
     <string name="sleep_timer">睡眠定时器</string>
     <string name="sleep_timer_off">关闭</string>
@@ -62,6 +62,7 @@
     <string name="status_searching">正在搜索音箱…</string>
     <string name="status_found">附近有 %d 台音箱</string>
     <string name="status_found_one">附近有 1 台音箱</string>
+    <string name="status_connected_to">已连接 %s</string>
     <string name="status_playing_on">正在 %s 上播放</string>
     <string name="speaker_status_connecting">正在连接…</string>
     <string name="speaker_status_reconnecting">正在重新连接…</string>

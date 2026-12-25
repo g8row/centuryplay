@@ -105,7 +105,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return (tracker.currentPosition().toFloat() / duration).coerceIn(0f, 1f)
     }
 
-    fun togglePlayback() = tracker.togglePlayback()
+    fun setPlayback(play: Boolean) = if (play) tracker.play() else tracker.pause()
     fun next() = tracker.next()
     fun previous() = tracker.previous()
 

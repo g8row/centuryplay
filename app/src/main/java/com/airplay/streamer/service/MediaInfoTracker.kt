@@ -7,6 +7,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -58,7 +59,7 @@ class MediaInfoTracker(private val context: Context) {
     private val controllers = mutableListOf<MediaController>()
     private val callbacks = mutableMapOf<MediaController, MediaController.Callback>()
     private val lastStates = mutableMapOf<String, Int>()
-    var activeController: MediaController? = null
+    @Volatile var activeController: MediaController? = null
         private set
     private var started = false
 
@@ -116,7 +117,9 @@ class MediaInfoTracker(private val context: Context) {
                 }
 
                 override fun onMetadataChanged(metadata: MediaMetadata?) = pickActive()
-                override fun onSessionDestroyed() = setControllers(controllers.filter { it !== c })
+                override fun onSessionDestroyed() {
+                    if (c in controllers) setControllers(controllers.filter { it !== c })
+                }
             }
             callbacks[c] = cb
             c.registerCallback(cb, handler)
@@ -128,7 +131,10 @@ class MediaInfoTracker(private val context: Context) {
     private fun pickActive() {
         val playing = controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         val chosen = playing
-            ?: activeController?.takeIf { it in controllers }
+            ?: controllers.firstOrNull {
+                it.sessionToken == activeController?.sessionToken &&
+                    it.playbackState?.state == PlaybackState.STATE_PAUSED
+            }
             ?: controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
             ?: controllers.firstOrNull()
         activeController = chosen
@@ -163,15 +169,51 @@ class MediaInfoTracker(private val context: Context) {
         return state.position + (elapsed * state.playbackSpeed).toLong()
     }
 
-    fun togglePlayback() {
-        val c = activeController ?: return
-        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
+    fun togglePlayback() = dispatch(null)
+    fun play() = dispatch(KeyEvent.KEYCODE_MEDIA_PLAY)
+    fun pause() = dispatch(KeyEvent.KEYCODE_MEDIA_PAUSE)
+    fun next() = dispatch(KeyEvent.KEYCODE_MEDIA_NEXT)
+    fun previous() = dispatch(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+
+    /** Resolve the current token at click time. Never broadcast a key to our own volume session. */
+    private fun dispatch(requested: Int?) {
+        val current = activeController
+        val fresh = runCatching {
+            manager?.getActiveSessions(ComponentName(context, NotificationListener::class.java))
+        }.getOrNull()
+        val target = MediaControlPolicy.resolve(current, fresh, context.packageName,
+            { it.packageName }, { it.sessionToken })
+        if (target == null) {
+            LogServer.log("Media control: no active source session")
+            return
+        }
+        val state = target.playbackState?.state
+        val key = requested ?: if (state == PlaybackState.STATE_PLAYING)
+            KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+        runCatching {
+            // Apple Music's Media3 session also exposes a media-button route. Use explicit
+            // play/pause keys, never a toggle or a delayed retry that could restart playback.
+            val route = MediaControlPolicy.route(target.packageName, { sendKey(target, key) }) {
+                val controls = target.transportControls
+                when (key) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> controls.play()
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> controls.pause()
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> controls.skipToNext()
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> controls.skipToPrevious()
+                }
+            }
+            LogServer.log("Media control: ${target.packageName} ${KeyEvent.keyCodeToString(key)} " +
+                "state=$state via $route")
+        }.onFailure { LogServer.log("Media control failed: ${it.message}") }
     }
 
-    fun play() = activeController?.transportControls?.play()
-    fun pause() = activeController?.transportControls?.pause()
-    fun next() = activeController?.transportControls?.skipToNext()
-    fun previous() = activeController?.transportControls?.skipToPrevious()
+    private fun sendKey(target: MediaController, key: Int): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0)
+        if (!target.dispatchMediaButtonEvent(down)) return false
+        target.dispatchMediaButtonEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
+        return true
+    }
 
     companion object {
         fun hasNotificationAccess(context: Context): Boolean {

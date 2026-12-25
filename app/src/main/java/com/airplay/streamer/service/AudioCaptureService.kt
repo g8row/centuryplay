@@ -454,6 +454,7 @@ class AudioCaptureService : Service() {
                 delay(300) // coalesce metadata/state bursts
                 val subtitle = speakerSummary(_state.value)
                 withContext(Dispatchers.Main) {
+                    ms.syncPlayback(info.isPlaying)
                     ms.updateMetadata(info.title, info.artist, info.album, info.albumArt, info.duration, subtitle)
                 }
                 if (prefs.sendMetadata && info.hasContent) {
@@ -473,19 +474,26 @@ class AudioCaptureService : Service() {
             }
         }
         sessionJobs += scope.launch {
-            // A player that is "playing" while we capture pure digital silence has opted out
-            // of playback capture (Apple Music, some DRM apps). Tell the user why and how to fix.
+            // Silence can also come from a stalled player or an empty route. Count only
+            // time spent playing so a long pause cannot trigger a warning on resume.
             val warned = mutableSetOf<String>()
+            var playingSince = 0L
+            var playingPackage: String? = null
             while (isActive) {
                 delay(3000)
                 val info = tracker.mediaInfo.value
-                val pkg = info.packageName ?: continue
-                if (info.isPlaying && s.engine.silenceMs > 6000 && pkg !in warned) {
+                val pkg = info.packageName?.takeIf { info.isPlaying }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (pkg != playingPackage) {
+                    playingSince = now
+                    playingPackage = pkg
+                }
+                if (pkg != null && now - playingSince >= 6000 && s.engine.silenceMs > 6000 && pkg !in warned) {
                     warned += pkg
                     val app = runCatching {
                         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
                     }.getOrDefault(pkg)
-                    LogServer.log("$app is playing but capture is silent — app blocks capture")
+                    LogServer.log("$app is playing but capture is silent")
                     withContext(Dispatchers.Main) {
                         notifyAlert(localized.getString(if (reroutedCapture) R.string.alert_capture_blocked_hard else R.string.alert_capture_blocked, app))
                     }

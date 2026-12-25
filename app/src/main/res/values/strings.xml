@@ -5,7 +5,7 @@
     <string name="searching_hint">make sure your phone and speakers are on the same wi-fi</string>
     <string name="start_streaming">stream</string>
     <string name="stop_streaming">stop</string>
-    <string name="streaming_notification_title">playing on %s</string>
+    <string name="streaming_notification_title">connected to %s</string>
     <string name="streaming_notification_text">streaming your phone\'s audio</string>
     <string name="standby_title">airplay ready</string>
     <string name="standby_text">tap a speaker to stream instantly</string>
@@ -22,8 +22,8 @@
     <string name="alert_need_consent">open centuryplay to allow audio capture</string>
     <string name="alert_shizuku_unresponsive">shizuku isn\'t responding, so screen capture is used instead. force-stop the shizuku app, open it again, then reconnect.</string>
     <string name="alert_auto_stopped">streaming stopped after %d minutes of silence</string>
-    <string name="alert_capture_blocked">%1$s doesn\'t allow other apps to capture its audio. set up shizuku in centuryplay to stream it anyway.</string>
-    <string name="alert_capture_blocked_hard">%1$s blocks audio capture completely (drm), so it can\'t be streamed.</string>
+    <string name="alert_capture_blocked">%1$s reports playback but capture is silent. Check the player and capture permission.</string>
+    <string name="alert_capture_blocked_hard">%1$s reports playback but the audio route is silent. Check the player and streaming settings.</string>
     <string name="sleep_timer_notification">stops at %s (sleep timer)</string>
     <string name="sleep_timer">sleep timer</string>
     <string name="sleep_timer_off">off</string>
@@ -64,6 +64,7 @@
     <string name="status_searching">looking for speakers…</string>
     <string name="status_found">%d speakers nearby</string>
     <string name="status_found_one">1 speaker nearby</string>
+    <string name="status_connected_to">connected to %s</string>
     <string name="status_playing_on">playing on %s</string>
     <string name="speaker_status_connecting">connecting…</string>
     <string name="speaker_status_reconnecting">reconnecting…</string>

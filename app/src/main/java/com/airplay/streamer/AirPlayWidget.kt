@@ -32,7 +32,7 @@ class AirPlayWidget : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widgetSubtitle,
                 when {
-                    playing.isNotEmpty() -> AppLanguage.context(context).getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() })
+                    playing.isNotEmpty() -> AppLanguage.context(context).getString(R.string.status_connected_to, playing.joinToString(" + ") { it.name.lowercase() })
                     streaming -> AppLanguage.context(context).getString(R.string.connecting)
                     prefs.lastSpeakers.isNotEmpty() -> AppLanguage.context(context).getString(R.string.widget_tap_to_play)
                     else -> AppLanguage.context(context).getString(R.string.widget_open_app)

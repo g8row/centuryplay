@@ -314,7 +314,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.stopButton.setOnClickListener { StreamController.stopAll(this) }
         binding.timerButton.setOnClickListener { showSleepTimer() }
-        binding.playPauseButton.setOnClickListener { viewModel.togglePlayback() }
+        binding.playPauseButton.setOnClickListener { viewModel.setPlayback(!lastMedia.isPlaying) }
         binding.nextButton.setOnClickListener { viewModel.next() }
         binding.prevButton.setOnClickListener { viewModel.previous() }
         binding.groupVolumeSlider.addOnChangeListener { value, fromUser ->
@@ -347,7 +347,7 @@ class MainActivity : AppCompatActivity() {
                     renderSession(state.session)
                     val supported = state.rows.count { it.supported }
                     binding.statusText.text = when {
-                        state.session.isStreaming -> getString(R.string.status_playing_on, viewModel.playingNames())
+                        state.session.isStreaming -> streamStatus(viewModel.playingNames())
                         supported == 0 -> getString(R.string.status_searching)
                         supported == 1 -> getString(R.string.status_found_one)
                         else -> getString(R.string.status_found, supported)
@@ -398,6 +398,10 @@ class MainActivity : AppCompatActivity() {
      * whenever something plays (so you can see what you're about to send), and adds the
      * group volume, level meter and stop button while streaming.
      */
+    private fun streamStatus(names: String): String = getString(
+        if (lastMedia.isPlaying) R.string.status_playing_on else R.string.status_connected_to, names
+    )
+
     private fun renderBottomPanel() {
         val session = lastSession
         val streaming = session.capturing && session.speakers.isNotEmpty()
@@ -420,12 +424,13 @@ class MainActivity : AppCompatActivity() {
         if (!streaming) return
         val playing = session.speakers.filter { it.status == SpeakerStatus.PLAYING }
         val sleepAt = AudioCaptureService.sleepAt.value
-        binding.streamingStatusText.text = when {
-            playing.isEmpty() -> getString(R.string.connecting)
-            sleepAt > 0 -> getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() }) + " · " +
-                getString(R.string.sleep_timer_set, java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sleepAt)))
-            else -> getString(R.string.status_playing_on, playing.joinToString(" + ") { it.name.lowercase() })
-        }
+        val status = if (playing.isEmpty()) getString(R.string.connecting)
+            else streamStatus(playing.joinToString(" + ") { it.name.lowercase() })
+        if (playing.isNotEmpty()) binding.statusText.text = status
+        binding.streamingStatusText.text = if (sleepAt > 0 && playing.isNotEmpty()) {
+            status + " · " + getString(R.string.sleep_timer_set,
+                java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(sleepAt)))
+        } else status
         binding.timerButton.alpha = if (sleepAt > 0) 1f else 0.6f
         if (!groupDragging) binding.groupVolumeSlider.setValue((session.speakers.maxOfOrNull { it.volume } ?: 0f).coerceIn(0f, 1f))
         if (prefs.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

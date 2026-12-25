@@ -61,7 +61,7 @@ class StreamMediaSession(
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, "centuryplay")
                 .build()
         )
-        setPlaying(true)
+        setPlaying(tracker.mediaInfo.value.isPlaying)
         session.isActive = true
     }
 
@@ -81,11 +81,21 @@ class StreamMediaSession(
         volumeProvider.currentVolume = (volume * MAX).roundToInt().coerceIn(0, MAX)
     }
 
+    private val restorePlayback = Runnable {
+        if (session.isActive) setPlaying(tracker.mediaInfo.value.isPlaying)
+    }
+
+    fun syncPlayback(playing: Boolean) {
+        handler.removeCallbacks(restorePlayback)
+        if (session.isActive) setPlaying(playing)
+    }
+
     /** Move back to the top of the volume-key priority list after another app started playing. */
     fun reclaimVolumeKeys() {
         if (!session.isActive) return
         setPlaying(false)
-        handler.postDelayed({ if (session.isActive) setPlaying(true) }, 150)
+        handler.removeCallbacks(restorePlayback)
+        handler.postDelayed(restorePlayback, 150)
         LogServer.log("MediaSession: reclaimed volume keys")
     }
 
@@ -96,7 +106,7 @@ class StreamMediaSession(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                         PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 )
-                .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (playing) 1f else 0f)
                 .build()
         )
     }
