@@ -38,6 +38,7 @@ import com.airplay.streamer.MainActivity
 import com.airplay.streamer.R
 import com.airplay.streamer.discovery.AirPlayDevice
 import com.airplay.streamer.engine.AudioRecordSource
+import com.airplay.streamer.engine.CaptureMethod
 import com.airplay.streamer.engine.PcmSource
 import com.airplay.streamer.engine.SessionSettings
 import com.airplay.streamer.engine.SessionState
@@ -46,6 +47,7 @@ import com.airplay.streamer.engine.StreamPcmSource
 import com.airplay.streamer.engine.StreamSession
 import com.airplay.streamer.engine.TrackMetadata
 import com.airplay.streamer.shizuku.ShizukuManager
+import com.airplay.streamer.util.AppLanguage
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.Prefs
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -81,6 +83,8 @@ import java.io.ByteArrayOutputStream
  * through [StreamController].
  */
 class AudioCaptureService : Service() {
+    private val localized get() = AppLanguage.context(this)
+
 
     companion object {
         @Volatile private var shizukuAlertShown = false
@@ -155,6 +159,7 @@ class AudioCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        lastLocales = resources.configuration.locales
         prefs = Prefs(this)
         tracker = MediaInfoTracker(this)
         createChannels()
@@ -227,7 +232,7 @@ class AudioCaptureService : Service() {
                     mediaProjection = null
                     if (session != null && !reroutedCapture) {
                         endSession("capture permission was revoked")
-                        notifyAlert(getString(R.string.alert_capture_stopped))
+                        notifyAlert(localized.getString(R.string.alert_capture_stopped))
                     }
                 }
             }
@@ -297,8 +302,8 @@ class AudioCaptureService : Service() {
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 }.isSuccess
-                if (!started) notifyAlert(getString(R.string.alert_need_consent))
-            } ?: notifyAlert(getString(R.string.alert_need_consent))
+                if (!started) notifyAlert(localized.getString(R.string.alert_need_consent))
+            } ?: notifyAlert(localized.getString(R.string.alert_need_consent))
             withContext(Dispatchers.Main) { stopSelfIfIdle() }
             return null
         }
@@ -322,7 +327,7 @@ class AudioCaptureService : Service() {
             mainHandler.post {
                 if (session === s) {
                     endSession("speakers unreachable")
-                    notifyAlert(getString(R.string.alert_speakers_lost))
+                    notifyAlert(localized.getString(R.string.alert_speakers_lost))
                 }
             }
         }
@@ -345,7 +350,7 @@ class AudioCaptureService : Service() {
                     }
                     shizukuPipe = pfd
                     reroutedCapture = !keepLocal
-                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), "Shizuku ${if (keepLocal) "capture" else "reroute"}") {
+                    return StreamPcmSource(ParcelFileDescriptor.AutoCloseInputStream(pfd), if (keepLocal) CaptureMethod.SHIZUKU else CaptureMethod.REROUTE) {
                         runCatching { svc.stopCapture() }
                     }
                 } catch (e: Exception) {
@@ -358,7 +363,7 @@ class AudioCaptureService : Service() {
                 // Once per app process: it stays broken until the user restarts Shizuku.
                 if (!shizukuAlertShown) {
                     shizukuAlertShown = true
-                    notifyAlert(getString(R.string.alert_shizuku_unresponsive))
+                    notifyAlert(localized.getString(R.string.alert_shizuku_unresponsive))
                 }
             }
         }
@@ -383,7 +388,7 @@ class AudioCaptureService : Service() {
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
                 null
-            } else AudioRecordSource(record, "MediaProjection capture")
+            } else AudioRecordSource(record, CaptureMethod.PROJECTION)
         } catch (e: Exception) {
             LogServer.log("Playback capture unavailable: ${e.message}")
             null
@@ -396,7 +401,7 @@ class AudioCaptureService : Service() {
         tracker.start()
         val ms = StreamMediaSession(this, tracker) { v -> s.setGroupVolume(v); persistVolumes(s) }
         mediaSession = ms
-        ms.activate(getString(R.string.streaming_notification_text))
+        ms.activate(localized.getString(R.string.streaming_notification_text))
         registerVolumeReceiver(s)
         registerNetworkCallback(s)
         startDacp(s)
@@ -463,7 +468,7 @@ class AudioCaptureService : Service() {
                     }.getOrDefault(pkg)
                     LogServer.log("$app is playing but capture is silent — app blocks capture")
                     withContext(Dispatchers.Main) {
-                        notifyAlert(getString(if (reroutedCapture) R.string.alert_capture_blocked_hard else R.string.alert_capture_blocked, app))
+                        notifyAlert(localized.getString(if (reroutedCapture) R.string.alert_capture_blocked_hard else R.string.alert_capture_blocked, app))
                     }
                 }
             }
@@ -476,7 +481,7 @@ class AudioCaptureService : Service() {
                 if (minutes > 0 && s.engine.silenceMs > minutes * 60_000L) {
                     withContext(Dispatchers.Main) {
                         endSession("silent for $minutes min")
-                        notifyAlert(getString(R.string.alert_auto_stopped, minutes))
+                        notifyAlert(localized.getString(R.string.alert_auto_stopped, minutes))
                     }
                     break
                 }
@@ -781,16 +786,41 @@ class AudioCaptureService : Service() {
 
     // ------------------------------------------------------------------ notifications
 
+    private var lastLocales = android.os.LocaleList.getEmptyLocaleList()
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.locales == lastLocales) return
+        lastLocales = newConfig.locales
+        refreshLanguage()
+        com.airplay.streamer.AirPlayWidget.update(this, _state.value)
+    }
+
+    fun refreshLanguage() {
+        createChannels()
+        if (foregroundType != 0) updateNotification(_state.value)
+    }
+
+    private fun sourceDescription(st: SessionState): String {
+        val label = when (st.source) {
+            CaptureMethod.SHIZUKU -> R.string.capture_shizuku
+            CaptureMethod.REROUTE -> R.string.capture_reroute
+            CaptureMethod.PROJECTION -> R.string.capture_projection
+            null -> R.string.streaming_notification_text
+        }
+        return localized.getString(label)
+    }
+
     private fun createChannels() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, getString(R.string.channel_streaming), NotificationManager.IMPORTANCE_LOW).apply {
-                description = getString(R.string.channel_streaming_desc)
+            NotificationChannel(CHANNEL_ID, localized.getString(R.string.channel_streaming), NotificationManager.IMPORTANCE_LOW).apply {
+                description = localized.getString(R.string.channel_streaming_desc)
                 setShowBadge(false)
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(ALERT_CHANNEL_ID, getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(ALERT_CHANNEL_ID, localized.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -826,9 +856,9 @@ class AudioCaptureService : Service() {
     private fun speakerSummary(st: SessionState): String {
         val names = st.activeSpeakers.map { it.name }
         return when {
-            names.isEmpty() -> getString(R.string.no_speakers)
+            names.isEmpty() -> localized.getString(R.string.no_speakers)
             names.size <= 2 -> names.joinToString(" + ")
-            else -> getString(R.string.n_speakers, names.size)
+            else -> localized.getString(R.string.n_speakers, names.size)
         }
     }
 
@@ -852,20 +882,20 @@ class AudioCaptureService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (session != null) {
             val connecting = st.speakers.any { it.status == SpeakerStatus.CONNECTING || it.status == SpeakerStatus.RECONNECTING }
-            builder.setContentTitle(getString(R.string.streaming_notification_title, speakerSummary(st)))
+            builder.setContentTitle(localized.getString(R.string.streaming_notification_title, speakerSummary(st)))
                 .setContentText(
                     when {
-                        connecting -> getString(R.string.connecting)
-                        _sleepAt.value > 0 -> getString(R.string.sleep_timer_notification,
+                        connecting -> localized.getString(R.string.connecting)
+                        _sleepAt.value > 0 -> localized.getString(R.string.sleep_timer_notification,
                             java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(_sleepAt.value)))
-                        else -> st.source.ifEmpty { getString(R.string.streaming_notification_text) }
+                        else -> sourceDescription(st)
                     }
                 )
-                .addAction(R.drawable.ic_volume_down, getString(R.string.volume_down), action(ACTION_VOLUME_DOWN, 2))
-                .addAction(R.drawable.ic_stop, getString(R.string.stop_streaming), action(ACTION_STOP, 1))
-                .addAction(R.drawable.ic_volume_up, getString(R.string.volume_up), action(ACTION_VOLUME_UP, 3))
+                .addAction(R.drawable.ic_volume_down, localized.getString(R.string.volume_down), action(ACTION_VOLUME_DOWN, 2))
+                .addAction(R.drawable.ic_stop, localized.getString(R.string.stop_streaming), action(ACTION_STOP, 1))
+                .addAction(R.drawable.ic_volume_up, localized.getString(R.string.volume_up), action(ACTION_VOLUME_UP, 3))
                 .addAction(
-                    R.drawable.ic_speaker, getString(R.string.speakers_action),
+                    R.drawable.ic_speaker, localized.getString(R.string.speakers_action),
                     PendingIntent.getActivity(
                         this, 6, Intent(this, com.airplay.streamer.TileDeviceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -874,9 +904,9 @@ class AudioCaptureService : Service() {
             // No MediaStyle: it would put a centuryplay player in the QS media carousel next to
             // the app actually playing. The remote-volume session works without it.
         } else {
-            builder.setContentTitle(getString(R.string.standby_title))
-                .setContentText(getString(R.string.standby_text))
-                .addAction(R.drawable.ic_stop, getString(R.string.release), action(ACTION_RELEASE, 4))
+            builder.setContentTitle(localized.getString(R.string.standby_title))
+                .setContentText(localized.getString(R.string.standby_text))
+                .addAction(R.drawable.ic_stop, localized.getString(R.string.release), action(ACTION_RELEASE, 4))
         }
         return builder.build()
     }
@@ -887,7 +917,7 @@ class AudioCaptureService : Service() {
         nm.notify(
             2, NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_speaker)
-                .setContentTitle(getString(R.string.app_name))
+                .setContentTitle(localized.getString(R.string.app_name))
                 .setContentText(text)
                 .setContentIntent(open)
                 .setAutoCancel(true)

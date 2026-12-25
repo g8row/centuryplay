@@ -66,7 +66,7 @@ class StreamEngine(latencyMs: Int) {
 
     private fun captureLoop(src: PcmSource) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-        LogServer.log("Capture started (${src.description})")
+        LogServer.log("Capture started (${src.method})")
         try {
             src.start()
         } catch (e: Exception) {

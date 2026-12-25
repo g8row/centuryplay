@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import com.airplay.streamer.discovery.DiscoveryRepository
 import com.airplay.streamer.service.StreamController
 import com.airplay.streamer.shizuku.ShizukuManager
+import com.airplay.streamer.util.AppLanguage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,7 +66,7 @@ class ShortcutActivity : AppCompatActivity() {
                 .putExtra(EXTRA_IDENTITIES, identities.joinToString(","))
             val shortcut = ShortcutInfoCompat.Builder(context, id)
                 .setShortLabel(label.take(24))
-                .setLongLabel(context.getString(R.string.shortcut_play_on, label))
+                .setLongLabel(AppLanguage.context(context).getString(R.string.shortcut_play_on, label))
                 .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_speaker))
                 .setIntent(intent)
                 .build()

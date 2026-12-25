@@ -12,6 +12,7 @@ import com.airplay.streamer.discovery.DiscoveryRepository
 import com.airplay.streamer.engine.SessionState
 import com.airplay.streamer.engine.SpeakerStatus
 import com.airplay.streamer.shizuku.ShizukuManager
+import com.airplay.streamer.util.AppLanguage
 import com.airplay.streamer.util.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,8 @@ import kotlinx.coroutines.launch
  *    silently), otherwise opens the speaker picker. Long-press always opens the picker.
  */
 class AirPlayTileService : TileService() {
+    private val localized get() = AppLanguage.context(this)
+
 
     private var job: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main)
@@ -72,11 +75,11 @@ class AirPlayTileService : TileService() {
         val tile = qsTile ?: return
         val playing = state.speakers.filter { it.status == SpeakerStatus.PLAYING }
         tile.state = if (state.capturing) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = getString(R.string.tile_label)
+        tile.label = localized.getString(R.string.tile_label)
         tile.subtitle = when {
             playing.isNotEmpty() -> playing.joinToString(", ") { it.name.lowercase() }
-            state.capturing -> getString(R.string.connecting)
-            else -> getString(R.string.tile_disconnected)
+            state.capturing -> localized.getString(R.string.connecting)
+            else -> localized.getString(R.string.tile_disconnected)
         }
         tile.icon = Icon.createWithResource(this, R.drawable.ic_speaker)
         tile.updateTile()

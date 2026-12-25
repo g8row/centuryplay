@@ -3,9 +3,11 @@ package com.airplay.streamer.engine
 import android.media.AudioRecord
 import java.io.InputStream
 
+enum class CaptureMethod { SHIZUKU, REROUTE, PROJECTION }
+
 /** Blocking source of 44.1 kHz 16-bit little-endian stereo PCM. */
 interface PcmSource {
-    val description: String
+    val method: CaptureMethod
     fun start()
     /** Blocking read; returns bytes read or a negative value when the source is gone. */
     fun read(buffer: ByteArray, offset: Int, length: Int): Int
@@ -13,7 +15,7 @@ interface PcmSource {
 }
 
 /** MediaProjection playback capture (or any other AudioRecord). */
-class AudioRecordSource(private val record: AudioRecord, override val description: String) : PcmSource {
+class AudioRecordSource(private val record: AudioRecord, override val method: CaptureMethod) : PcmSource {
     override fun start() = record.startRecording()
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
         record.read(buffer, offset, length, AudioRecord.READ_BLOCKING)
@@ -26,7 +28,7 @@ class AudioRecordSource(private val record: AudioRecord, override val descriptio
 /** PCM delivered over a pipe (e.g. from the Shizuku capture service running as shell). */
 class StreamPcmSource(
     private val input: InputStream,
-    override val description: String,
+    override val method: CaptureMethod,
     private val onStop: () -> Unit = {},
 ) : PcmSource {
     override fun start() {}

@@ -21,14 +21,14 @@ data class SpeakerState(
     val status: SpeakerStatus,
     val volume: Float,
     val transport: Transport = Transport.RAOP,
-    val message: String? = null,
+    val error: SinkError? = null,
     val stats: String = "",
 )
 
 data class SessionState(
     val capturing: Boolean = false,
     val speakers: List<SpeakerState> = emptyList(),
-    val source: String = "",
+    val source: CaptureMethod? = null,
 ) {
     val isStreaming: Boolean get() = capturing && speakers.any { it.status == SpeakerStatus.PLAYING }
     val activeSpeakers: List<SpeakerState> get() = speakers.filter { it.status != SpeakerStatus.FAILED }
@@ -77,7 +77,7 @@ class StreamSession(
     private fun requestPin(device: AirPlayDevice, volume: Float): String? {
         val future = java.util.concurrent.CompletableFuture<String?>()
         pinRequests[device.identity] = future
-        setSpeaker(device, SpeakerStatus.NEEDS_PIN, volume, Transport.AIRPLAY2, "Enter the code shown on ${device.displayName} (or its AirPlay password)")
+        setSpeaker(device, SpeakerStatus.NEEDS_PIN, volume, Transport.AIRPLAY2)
         return try {
             future.get(3, java.util.concurrent.TimeUnit.MINUTES)
         } catch (_: Exception) {
@@ -114,7 +114,7 @@ class StreamSession(
     fun start(source: PcmSource) {
         engine.onSourceEnded = { onSourceEnded?.invoke() }
         engine.start(source)
-        _state.update { it.copy(capturing = true, source = source.description) }
+        _state.update { it.copy(capturing = true, source = source.method) }
         scope.launch {
             var lostSince = 0L
             while (isActive && engine.isRunning) {
@@ -183,7 +183,7 @@ class StreamSession(
                 )
             } catch (e: SinkException) {
                 LogServer.log("Speaker ${device.displayName} can't be used: ${e.message}")
-                setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.message)
+                setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error)
                 return
             }
             try {
@@ -209,16 +209,16 @@ class StreamSession(
                     SinkError.AUTH_REQUIRED, SinkError.AUTH_FAILED -> {
                         // RAOP passwords are entered up front; AirPlay 2 codes are asked for inline.
                         val status = if (transport == Transport.AIRPLAY2) SpeakerStatus.FAILED else SpeakerStatus.NEEDS_PASSWORD
-                        setSpeaker(device, status, entry.volume, transport, e.message); return
+                        setSpeaker(device, status, entry.volume, transport, e.error); return
                     }
                     SinkError.NEEDS_PIN -> {
-                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.message); return
+                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error); return
                     }
                     SinkError.NEEDS_ACCEPT -> {
-                        setSpeaker(device, SpeakerStatus.NEEDS_ACCEPT, entry.volume, transport, e.message); return
+                        setSpeaker(device, SpeakerStatus.NEEDS_ACCEPT, entry.volume, transport, e.error); return
                     }
                     SinkError.BUSY, SinkError.UNSUPPORTED -> {
-                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.message); return
+                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error); return
                     }
                     SinkError.PROTOCOL -> {
                         // A handshake we can't complete: try the device's other protocol once.
@@ -229,17 +229,17 @@ class StreamSession(
                             continue
                         }
                         // Retrying a handshake the receiver rejected won't help (and re-prompts Macs).
-                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.message)
+                        setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error)
                         return
                     }
                     else -> {}
                 }
                 attempt++
                 if (attempt >= MAX_ATTEMPTS) {
-                    setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.message)
+                    setSpeaker(device, SpeakerStatus.FAILED, entry.volume, transport, e.error)
                     return
                 }
-                setSpeaker(device, SpeakerStatus.RECONNECTING, entry.volume, transport, e.message)
+                setSpeaker(device, SpeakerStatus.RECONNECTING, entry.volume, transport, e.error)
                 delay(BACKOFF_MS[(attempt - 1).coerceAtMost(BACKOFF_MS.size - 1)])
             }
         }
@@ -313,11 +313,13 @@ class StreamSession(
 
     private fun setSpeaker(
         device: AirPlayDevice, status: SpeakerStatus, volume: Float, transport: Transport,
-        message: String? = null, stats: String = "",
+        error: SinkError? = null, stats: String = "",
     ) {
         val entry = entries[device.identity]
         if (entry == null || entry.removed) return
-        val sp = SpeakerState(device.identity, device.displayName, status, volume, transport, message, stats)
+        val sp = SpeakerState(
+            device.identity, device.displayName, status, volume, transport, error, stats
+        )
         _state.update { s ->
             val others = s.speakers.filterNot { it.identity == device.identity }
             s.copy(speakers = others + sp)

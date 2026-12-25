@@ -35,6 +35,7 @@ import com.airplay.streamer.shizuku.ShizukuManager
 import com.airplay.streamer.ui.MainViewModel
 import com.airplay.streamer.ui.SpeakerAdapter
 import com.airplay.streamer.ui.SpeakerRow
+import com.airplay.streamer.ui.statusLabel
 import com.airplay.streamer.util.LogServer
 import com.airplay.streamer.util.Prefs
 import com.google.android.material.color.DynamicColors
@@ -71,7 +72,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = Prefs(this)
-        if (prefs.debugLogServer || BuildConfig.DEBUG) LogServer.start()
+        if (prefs.debugLogServer || BuildConfig.DEBUG) LogServer.start(applicationContext)
         ShizukuManager.init(this)
 
         setupInsets()
@@ -160,7 +161,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSleepTimer() {
         val options = intArrayOf(15, 30, 45, 60, 90, 0)
-        val labels = options.map { if (it == 0) getString(R.string.sleep_timer_off) else "$it min" }.toTypedArray()
+        val labels = options.map { if (it == 0) getString(R.string.sleep_timer_off) else getString(R.string.duration_minutes, it) }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.sleep_timer)
             .setItems(labels) { _, i -> StreamController.setSleepTimer(this, options[i]) }
@@ -210,15 +211,26 @@ class MainActivity : AppCompatActivity() {
     private fun showSpeakerDetails(row: SpeakerRow) {
         val d = row.device
         val info = buildString {
-            appendLine("address: ${d.host}")
-            appendLine("airplay port: ${d.port}${d.raopPort?.let { " · raop port: $it" } ?: ""}")
-            appendLine("protocol: ${row.transport.name.lowercase()}")
-            SpeakerAdapter.prettyModel(d.features["am"] ?: d.features["model"])?.let { appendLine("model: $it") }
-            (d.features["am"] ?: d.features["model"])?.let { appendLine("model id: $it") }
-            d.features["srcvers"]?.let { appendLine("source version: $it") }
-            d.features["et"]?.let { appendLine("encryption: et=$it") }
-            d.features["cn"]?.let { appendLine("codecs: cn=$it") }
-            row.state?.let { appendLine(); appendLine("status: ${it.status.name.lowercase()}"); if (it.stats.isNotBlank()) appendLine(it.stats); it.message?.let { m -> appendLine(m) } }
+            appendLine(getString(R.string.info_address, d.host))
+            appendLine(getString(R.string.info_port, d.port))
+            d.raopPort?.let { appendLine(getString(R.string.info_raop, it)) }
+            val protocol = when (row.transport) {
+                Transport.AIRPLAY2 -> getString(R.string.protocol_airplay2)
+                Transport.RAOP -> "RAOP"
+                Transport.UNSUPPORTED -> getString(R.string.info_unsupported)
+            }
+            appendLine(getString(R.string.info_protocol, protocol))
+            val model = d.features["am"] ?: d.features["model"]
+            SpeakerAdapter.prettyModel(model)?.let { appendLine(getString(R.string.info_model, it)) }
+            model?.let { appendLine(getString(R.string.info_model_id, it)) }
+            d.features["srcvers"]?.let { appendLine(getString(R.string.info_version, it)) }
+            d.features["et"]?.let { appendLine(getString(R.string.info_encryption, it)) }
+            d.features["cn"]?.let { appendLine(getString(R.string.info_codecs, it)) }
+            row.state?.let { speaker ->
+                appendLine()
+                appendLine(getString(R.string.info_status, getString(speaker.statusLabel())))
+                if (speaker.stats.isNotBlank()) appendLine(speaker.stats)
+            }
         }
         val offsetLabel = TextView(this).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
@@ -512,7 +524,7 @@ class MainActivity : AppCompatActivity() {
                 Setup.SHIZUKU_SETUP -> {
                     binding.setupButton.isEnabled = false
                     lifecycleScope.launch {
-                        val report = ShizukuManager.setupPermissions()
+                        val report = ShizukuManager.setupPermissions(this@MainActivity)
                         viewModel.refreshTracker()
                         // Local network may have just been granted: discovery started without it.
                         viewModel.refreshDiscovery()
@@ -579,7 +591,7 @@ class MainActivity : AppCompatActivity() {
         val port = raw.getInt("manual_device_port", 5000)
         viewModel.addManualSpeaker("$host:$port")
         raw.edit().putBoolean("manual_device_pending", false).apply()
-        Toast.makeText(this, "added $host:$port", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.added_device, host, port), Toast.LENGTH_SHORT).show()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

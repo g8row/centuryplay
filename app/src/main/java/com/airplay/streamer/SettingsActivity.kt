@@ -14,6 +14,12 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import com.airplay.streamer.engine.ClockMode
+import com.airplay.streamer.service.AudioCaptureService
+import com.airplay.streamer.util.AppLanguage
+import java.util.Locale
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -30,6 +36,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import kotlinx.coroutines.launch
+import org.xmlpull.v1.XmlPullParser
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -72,147 +79,174 @@ class SettingsActivity : AppCompatActivity() {
         refreshers.forEach { it() }
     }
 
+    private fun clockLabel(mode: ClockMode) =
+        if (mode == ClockMode.AUTO) getString(R.string.protocol_auto) else mode.name
+
+    private fun languagePicker() {
+        // Use the same BCP 47 list as Android's per-app language settings.
+        val tags = mutableListOf("")
+        resources.getXml(R.xml.locales_config).use { parser ->
+            while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.START_TAG && parser.name == "locale") {
+                    tags += parser.getAttributeValue("http://schemas.android.com/apk/res/android", "name")
+                }
+            }
+        }
+        val labels = tags.map { tag ->
+            if (tag.isEmpty()) getString(R.string.language_system)
+            else Locale.forLanguageTag(tag).run { getDisplayName(this) }
+        }.toTypedArray()
+        fun selected() = tags.indexOf(AppCompatDelegate.getApplicationLocales()[0]?.toLanguageTag().orEmpty())
+            .coerceAtLeast(0)
+        action(getString(R.string.language), { labels[selected()] }) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.language)
+                .setSingleChoiceItems(labels, selected()) { dialog, index ->
+                    dialog.dismiss()
+                    val tag = tags[index]
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
+                    if (Build.VERSION.SDK_INT < 33) {
+                        AppLanguage.onSelection(this, tag)
+                        AudioCaptureService.instance?.refreshLanguage()
+                    }
+                    refreshers.forEach { it() }
+                    AirPlayWidget.update(applicationContext, AudioCaptureService.state.value)
+                }.show()
+        }
+    }
+
     private fun build() {
         shizukuCard()
-        section("streaming")
+        section(getString(R.string.streaming))
         slider(
-            "latency", "how far behind the phone the speakers play. lower = snappier, higher = fewer dropouts on busy wi-fi. applies to the next stream.",
-            0.15f, 4f, 0.05f, prefs.latencyMs / 1000f, { "%.2f s".format(it) }
+            getString(R.string.latency), getString(R.string.latency_desc),
+            0.15f, 4f, 0.05f, prefs.latencyMs / 1000f, { getString(R.string.duration_seconds, it) }
         ) { prefs.latencyMs = (it * 1000).toInt() }
-        switch("lossless compression (alac)", "halves wi-fi usage with no quality loss. turn off only for receivers that misbehave.", !prefs.preferPcm) { prefs.preferPcm = !it }
-        switch("prefer airplay 2", "use airplay 2 for speakers that support both. airplay 1 is simpler and works with more receivers.", prefs.preferAirPlay2) { prefs.preferAirPlay2 = it }
-        switch("stream game sounds", "off: games keep playing on the phone while music goes to the speakers. applies to the next stream.", prefs.includeGames) { prefs.includeGames = it }
-        switch("show track info on speakers", "send song title, artist, artwork and progress to speakers with a display.", prefs.sendMetadata) { prefs.sendMetadata = it }
+        switch(getString(R.string.alac), getString(R.string.alac_desc), !prefs.preferPcm) { prefs.preferPcm = !it }
+        switch(getString(R.string.prefer_ap2), getString(R.string.prefer_ap2_desc), prefs.preferAirPlay2) { prefs.preferAirPlay2 = it }
+        switch(getString(R.string.games), getString(R.string.games_desc), prefs.includeGames) { prefs.includeGames = it }
+        switch(getString(R.string.metadata), getString(R.string.metadata_desc), prefs.sendMetadata) { prefs.sendMetadata = it }
 
-        section("phone")
-        switch("keep phone silent", "mute the phone's own speaker while streaming (the stream itself is unaffected).", prefs.silencePhone) { prefs.silencePhone = it }
-        switch("volume buttons control speakers", "hardware volume keys and the system volume panel adjust the airplay speakers while streaming.", prefs.volumeKeysControlSpeakers) { prefs.volumeKeysControlSpeakers = it }
-        slider("stop after silence", "stop streaming when nothing has played for this long, to save battery. 0 = never.", 0f, 60f, 5f, prefs.autoStopMinutes.toFloat(),
-            { if (it < 1f) "never" else "${it.toInt()} min" }) { prefs.autoStopMinutes = it.toInt() }
-        switch("auto-play on my speakers", "when music starts on the phone and your last speakers are on the wi-fi, stream there automatically. needs shizuku (or a held capture permission); skipped when headphones are connected.", prefs.autoPlay) { prefs.autoPlay = it }
-        switch("reconnect on launch", "when the app opens, reconnect to the speakers you used last.", prefs.autoConnect) { prefs.autoConnect = it }
-        switch("keep screen on while streaming", "only while the app is open.", prefs.keepScreenOn) { prefs.keepScreenOn = it }
-        switch("now playing card", "show the current track and playback controls in the app.", prefs.showNowPlaying) { prefs.showNowPlaying = it }
+        section(getString(R.string.phone))
+        switch(getString(R.string.silent), getString(R.string.silent_desc), prefs.silencePhone) { prefs.silencePhone = it }
+        switch(getString(R.string.volume_keys), getString(R.string.volume_keys_desc), prefs.volumeKeysControlSpeakers) { prefs.volumeKeysControlSpeakers = it }
+        slider(getString(R.string.auto_stop), getString(R.string.auto_stop_desc), 0f, 60f, 5f, prefs.autoStopMinutes.toFloat(),
+            { if (it < 1f) getString(R.string.never) else getString(R.string.duration_minutes, it.toInt()) }) { prefs.autoStopMinutes = it.toInt() }
+        switch(getString(R.string.auto_play), getString(R.string.auto_play_desc), prefs.autoPlay) { prefs.autoPlay = it }
+        switch(getString(R.string.reconnect), getString(R.string.reconnect_desc), prefs.autoConnect) { prefs.autoConnect = it }
+        switch(getString(R.string.screen_on), getString(R.string.screen_on_desc), prefs.keepScreenOn) { prefs.keepScreenOn = it }
+        switch(getString(R.string.now_playing), getString(R.string.now_playing_desc), prefs.showNowPlaying) { prefs.showNowPlaying = it }
 
-        section("system integration")
-        switch("speakers in the system output switcher", "your airplay speakers appear in the media controls' output picker of any app, like bluetooth devices. hidden while headphones are connected.", prefs.systemSwitcher) { prefs.systemSwitcher = it }
-        action("skip the capture prompt without shizuku", {
-            if (ShizukuManager.projectionPreApproved(this)) "done — android won't ask again"
-            else "one adb command from a computer, once"
+        section(getString(R.string.integration))
+        switch(getString(R.string.switcher), getString(R.string.switcher_desc), prefs.systemSwitcher) { prefs.systemSwitcher = it }
+        action(getString(R.string.skip_prompt), {
+            if (ShizukuManager.projectionPreApproved(this)) getString(R.string.skip_done)
+            else getString(R.string.skip_adb)
         }) {
             val cmd = "adb shell appops set $packageName PROJECT_MEDIA allow"
             MaterialAlertDialogBuilder(this)
-                .setTitle("skip the capture prompt")
-                .setMessage("connect the phone to a computer with usb debugging on and run:\n\n$cmd\n\nandroid will then allow audio capture without asking (it survives reboots, not reinstalls).")
-                .setPositiveButton("copy") { _, _ ->
+                .setTitle(getString(R.string.skip_title))
+                .setMessage(getString(R.string.skip_steps, cmd))
+                .setPositiveButton(getString(R.string.copy)) { _, _ ->
                     val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("adb", cmd))
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
-        switch("capture through shizuku", "no screen-capture permission, and the phone speaker is fully bypassed (android 13+).", prefs.useShizukuCapture) { prefs.useShizukuCapture = it }
-        action("track info access", {
-            if (MediaInfoTracker.hasNotificationAccess(this)) "allowed — speakers can show what's playing" else "not allowed — tap to allow notification access"
+        switch(getString(R.string.shizuku_capture), getString(R.string.shizuku_capture_desc), prefs.useShizukuCapture) { prefs.useShizukuCapture = it }
+        action(getString(R.string.track_access), {
+            if (MediaInfoTracker.hasNotificationAccess(this)) getString(R.string.access_yes) else getString(R.string.access_no)
         }) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-        action("battery optimisation", {
+        action(getString(R.string.battery), {
             val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-            if (pm.isIgnoringBatteryOptimizations(packageName)) "unrestricted — streams won't be killed in the background"
-            else "restricted — tap to allow background streaming"
+            if (pm.isIgnoringBatteryOptimizations(packageName)) getString(R.string.battery_yes)
+            else getString(R.string.battery_no)
         }) {
             runCatching {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }.onFailure { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
-        action("quick settings tile", { "add the airplay tile: tap to reconnect your speakers, long-press to pick" }) {
+        action(getString(R.string.tile), { getString(R.string.tile_desc) }) {
             if (Build.VERSION.SDK_INT >= 33) requestTile()
-            else Toast.makeText(this, "pull down quick settings → edit (pencil) → drag the airplay tile in", Toast.LENGTH_LONG).show()
+            else Toast.makeText(this, getString(R.string.tile_help), Toast.LENGTH_LONG).show()
         }
 
-        action("home screen widget", { "one-tap play/stop on your usual speakers" }) {
+        action(getString(R.string.widget), { getString(R.string.widget_desc) }) {
             val awm = android.appwidget.AppWidgetManager.getInstance(this)
             if (awm.isRequestPinAppWidgetSupported) {
                 awm.requestPinAppWidget(android.content.ComponentName(this, AirPlayWidget::class.java), null, null)
             } else {
-                Toast.makeText(this, "long-press your home screen → widgets → centuryplay", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(R.string.widget_help), Toast.LENGTH_LONG).show()
             }
         }
 
-        section("advanced")
-        action("airplay 2 clock", { "${prefs.clockMode.name.lowercase()} — " + when (prefs.clockMode) {
-            com.airplay.streamer.engine.ClockMode.AUTO -> "ptp for sonos and shairport-sync, ntp for the rest"
-            com.airplay.streamer.engine.ClockMode.NTP -> "ntp for every airplay 2 speaker"
-            com.airplay.streamer.engine.ClockMode.PTP -> "ptp for every speaker that supports it (experimental)"
-        } }) {
-            val modes = com.airplay.streamer.engine.ClockMode.values()
+        section(getString(R.string.advanced))
+        action(getString(R.string.clock), {
+            val description = when (prefs.clockMode) {
+                ClockMode.AUTO -> R.string.clock_auto
+                ClockMode.NTP -> R.string.clock_ntp
+                ClockMode.PTP -> R.string.clock_ptp
+            }
+            getString(R.string.clock_summary, clockLabel(prefs.clockMode), getString(description))
+        }) {
+            val modes = ClockMode.values()
             MaterialAlertDialogBuilder(this)
-                .setTitle("airplay 2 clock")
-                .setSingleChoiceItems(modes.map { it.name.lowercase() }.toTypedArray(), modes.indexOf(prefs.clockMode)) { d, i ->
+                .setTitle(getString(R.string.clock))
+                .setSingleChoiceItems(modes.map { clockLabel(it) }.toTypedArray(), modes.indexOf(prefs.clockMode)) { d, i ->
                     prefs.clockMode = modes[i]
                     d.dismiss()
                     recreate()
                 }
                 .show()
         }
-        switch("allow external control", "let home assistant, tasker or adb start and stop streaming and set the volume. any app on the phone could then do this.", prefs.externalControl) { prefs.externalControl = it }
-        action("external control commands", { "how to send them from home assistant, tasker or adb" }) {
-            val text = """
-                |broadcast (to package com.airplay.streamer) or activity actions:
-                |com.airplay.streamer.action.START   device = speaker name (comma-separate several; none = last used)
-                |com.airplay.streamer.action.STOP    device = optional, only those speakers
-                |com.airplay.streamer.action.TOGGLE
-                |com.airplay.streamer.action.SET_VOLUME   volume = 0-100, device = optional
-                |
-                |adb:
-                |adb shell am broadcast -p com.airplay.streamer -a com.airplay.streamer.action.START --es device "Kitchen"
-                |
-                |without shizuku, send it as an activity (home assistant command_activity, or am start) so the capture prompt can show.
-                |
-                |results come back as a com.airplay.streamer.action.RESULT broadcast (action, success, message).
-            """.trimMargin()
+        switch(getString(R.string.external), getString(R.string.external_desc), prefs.externalControl) { prefs.externalControl = it }
+        action(getString(R.string.commands), { getString(R.string.commands_desc) }) {
+            val text = getString(R.string.commands_help)
             MaterialAlertDialogBuilder(this)
-                .setTitle("external control")
+                .setTitle(getString(R.string.commands_title))
                 .setMessage(text)
-                .setPositiveButton("copy") { _, _ ->
+                .setPositiveButton(getString(R.string.copy)) { _, _ ->
                     val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("centuryplay", text))
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
-        switch("debug log server", "serve logs at http://<phone-ip>:8080 on your wi-fi. leave off unless debugging.", prefs.debugLogServer) {
+        switch(getString(R.string.log_server), getString(R.string.log_server_desc), prefs.debugLogServer) {
             prefs.debugLogServer = it
-            if (it) LogServer.start() else LogServer.stop()
+            if (it) LogServer.start(applicationContext) else LogServer.stop()
         }
-        action("name on speakers", { prefs.senderName }) { editSenderName() }
-        action("share debug log", { "attach this to a github issue if something doesn't work" }) {
+        action(getString(R.string.sender_name), { prefs.senderName }) { editSenderName() }
+        action(getString(R.string.share_log), { getString(R.string.share_desc) }) {
             val header = "centuryplay ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · android ${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})\n" +
                 "shizuku: ${ShizukuManager.status.value} · capture pre-approved: ${ShizukuManager.projectionPreApproved(this)}\n\n"
             val text = header + LogServer.snapshot().joinToString("\n")
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "centuryplay debug log")
+                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.log_subject))
                 putExtra(Intent.EXTRA_TEXT, text.takeLast(200_000))
-            }, "share debug log"))
+            }, getString(R.string.share_log)))
         }
-        action("add speaker manually", { "for receivers that don't show up automatically (ip:port)" }) { addManualDevice() }
-        action("version", { "centuryplay ${BuildConfig.VERSION_NAME} · airplay 1 + 2 · alac" }) {}
+        action(getString(R.string.add_manual), { getString(R.string.manual_desc) }) { addManualDevice() }
+        languagePicker()
+        action(getString(R.string.version), { getString(R.string.version_desc, BuildConfig.VERSION_NAME) }) {}
     }
 
     // ------------------------------------------------------------------ actions
 
     private fun shizukuSummary(): String = when (ShizukuManager.status.value) {
-        ShizukuManager.Status.NOT_INSTALLED -> "not installed"
-        ShizukuManager.Status.NOT_RUNNING -> "installed but not running — open shizuku and start it"
-        ShizukuManager.Status.NO_PERMISSION -> "running — connect centuryplay to it"
-        ShizukuManager.Status.READY -> "connected and active"
+        ShizukuManager.Status.NOT_INSTALLED -> getString(R.string.shizuku_missing)
+        ShizukuManager.Status.NOT_RUNNING -> getString(R.string.shizuku_stopped)
+        ShizukuManager.Status.NO_PERMISSION -> getString(R.string.shizuku_running)
+        ShizukuManager.Status.READY -> getString(R.string.shizuku_active)
     }
 
     private fun shizukuButton(): String = when (ShizukuManager.status.value) {
-        ShizukuManager.Status.NOT_INSTALLED -> "get shizuku"
-        ShizukuManager.Status.NOT_RUNNING -> "open shizuku"
-        ShizukuManager.Status.NO_PERMISSION -> "connect"
-        ShizukuManager.Status.READY -> "re-run setup"
+        ShizukuManager.Status.NOT_INSTALLED -> getString(R.string.setup_tip_button)
+        ShizukuManager.Status.NOT_RUNNING -> getString(R.string.setup_start_button)
+        ShizukuManager.Status.NO_PERMISSION -> getString(R.string.setup_shizuku_perm_button)
+        ShizukuManager.Status.READY -> getString(R.string.setup_again)
     }
 
     /** The highlighted card at the top: what Shizuku unlocks, its state and the next step. */
@@ -230,7 +264,7 @@ class SettingsActivity : AppCompatActivity() {
         head.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16) })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titles.addView(TextView(this).apply {
-            text = "shizuku"
+            text = getString(R.string.shizuku_name)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
             setTextColor(onCard)
         })
@@ -276,7 +310,7 @@ class SettingsActivity : AppCompatActivity() {
             ShizukuManager.Status.NOT_RUNNING -> packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) }
             ShizukuManager.Status.NO_PERMISSION -> ShizukuManager.requestPermission()
             ShizukuManager.Status.READY -> lifecycleScope.launch {
-                val report = ShizukuManager.setupPermissions()
+                val report = ShizukuManager.setupPermissions(this@SettingsActivity)
                 MaterialAlertDialogBuilder(this@SettingsActivity).setTitle(R.string.setup_done).setMessage(report)
                     .setPositiveButton(R.string.ok, null).show()
                 refreshers.forEach { it() }
@@ -302,8 +336,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         val frame = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input) }
         MaterialAlertDialogBuilder(this)
-            .setTitle("name on speakers")
-            .setMessage("shown by receivers that ask before playing (e.g. macs). leave empty for automatic.")
+            .setTitle(getString(R.string.sender_name))
+            .setMessage(getString(R.string.sender_desc))
             .setView(frame)
             .setPositiveButton(R.string.ok) { _, _ ->
                 prefs.customSenderName = input.text.toString()
@@ -334,7 +368,7 @@ class SettingsActivity : AppCompatActivity() {
                     .putInt("manual_device_port", port)
                     .putBoolean("manual_device_pending", true)
                     .apply()
-                Toast.makeText(this, "added $host:$port", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.added_device, host, port), Toast.LENGTH_SHORT).show()
                 finish()
             }
             .setNegativeButton(R.string.cancel, null)
@@ -355,7 +389,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun row(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(24), dp(14), dp(20), dp(14))
+        setPaddingRelative(dp(24), dp(14), dp(20), dp(14))
         val ripple = android.util.TypedValue()
         context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
         setBackgroundResource(ripple.resourceId)
@@ -381,7 +415,9 @@ class SettingsActivity : AppCompatActivity() {
         val r = row()
         texts(r, title, summary)
         val sw = MaterialSwitch(this).apply { isChecked = value; setOnCheckedChangeListener { _, c -> onChange(c) } }
-        r.addView(sw)
+        r.addView(sw, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(16) })
         r.setOnClickListener { sw.toggle() }
         container.addView(r)
     }

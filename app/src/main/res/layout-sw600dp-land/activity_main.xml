@@ -316,7 +316,7 @@
                                 style="@style/Widget.Material3.Button.IconButton"
                                 android:layout_width="64dp"
                                 android:layout_height="64dp"
-                                android:contentDescription="previous"
+                                android:contentDescription="@string/previous_track"
                                 android:scaleType="fitCenter"
                                 android:padding="16dp"
                                 android:src="@drawable/ic_skip_previous" />
@@ -327,7 +327,7 @@
                                 android:layout_width="80dp"
                                 android:layout_height="80dp"
                                 android:layout_marginHorizontal="20dp"
-                                android:contentDescription="play or pause"
+                                android:contentDescription="@string/play_pause"
                                 android:scaleType="fitCenter"
                                 android:padding="20dp"
                                 android:src="@drawable/ic_pause" />
@@ -337,7 +337,7 @@
                                 style="@style/Widget.Material3.Button.IconButton"
                                 android:layout_width="64dp"
                                 android:layout_height="64dp"
-                                android:contentDescription="next"
+                                android:contentDescription="@string/next_track"
                                 android:scaleType="fitCenter"
                                 android:padding="16dp"
                                 android:src="@drawable/ic_skip_next" />

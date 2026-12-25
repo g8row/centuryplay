@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import com.airplay.streamer.BuildConfig
+import com.airplay.streamer.R
 import com.airplay.streamer.service.NotificationListener
 import com.airplay.streamer.util.LogServer
 import kotlinx.coroutines.Dispatchers
@@ -131,21 +132,21 @@ object ShizukuManager {
      * Grants the app everything it would otherwise ask the user for, via shell commands.
      * Returns a human-readable report.
      */
-    suspend fun setupPermissions(): String = withContext(Dispatchers.IO) {
-        val svc = awaitPrivileged() ?: return@withContext "Shizuku isn't ready"
+    suspend fun setupPermissions(context: Context): String = withContext(Dispatchers.IO) {
+        val svc = awaitPrivileged() ?: return@withContext context.getString(R.string.shizuku_not_ready)
         val pkg = appContext.packageName
         val listener = ComponentName(appContext, NotificationListener::class.java).flattenToString()
         val commands = buildList {
-            add("Skip screen-capture consent" to "appops set $pkg PROJECT_MEDIA allow")
-            add("Microphone/capture" to "pm grant $pkg android.permission.RECORD_AUDIO")
+            add(context.getString(R.string.perm_consent) to "appops set $pkg PROJECT_MEDIA allow")
+            add(context.getString(R.string.perm_audio) to "pm grant $pkg android.permission.RECORD_AUDIO")
             if (Build.VERSION.SDK_INT >= 33) {
-                add("Notifications" to "pm grant $pkg android.permission.POST_NOTIFICATIONS")
-                add("Nearby devices" to "pm grant $pkg android.permission.NEARBY_WIFI_DEVICES")
+                add(context.getString(R.string.perm_notifications) to "pm grant $pkg android.permission.POST_NOTIFICATIONS")
+                add(context.getString(R.string.perm_nearby) to "pm grant $pkg android.permission.NEARBY_WIFI_DEVICES")
             }
-            if (Build.VERSION.SDK_INT >= 37) add("Local network" to "pm grant $pkg android.permission.ACCESS_LOCAL_NETWORK")
-            add("Track info access" to "cmd notification allow_listener $listener")
-            add("Battery optimisation exemption" to "cmd deviceidle whitelist +$pkg")
-            add("Background running" to "appops set $pkg RUN_ANY_IN_BACKGROUND allow")
+            if (Build.VERSION.SDK_INT >= 37) add(context.getString(R.string.perm_network) to "pm grant $pkg android.permission.ACCESS_LOCAL_NETWORK")
+            add(context.getString(R.string.perm_track) to "cmd notification allow_listener $listener")
+            add(context.getString(R.string.perm_battery) to "cmd deviceidle whitelist +$pkg")
+            add(context.getString(R.string.perm_background) to "appops set $pkg RUN_ANY_IN_BACKGROUND allow")
         }
         commands.joinToString("\n") { (label, cmd) ->
             val result = runCatching { svc.exec(cmd) }.getOrElse { "-1\n${it.message}" }
