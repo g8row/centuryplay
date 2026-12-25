@@ -346,7 +346,7 @@ class SettingsActivity : AppCompatActivity() {
         sbm.requestAddTileService(
             android.content.ComponentName(this, com.airplay.streamer.service.AirPlayTileService::class.java),
             getString(R.string.tile_label),
-            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_speaker),
+            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_airplay_tile),
             mainExecutor,
         ) {}
     }

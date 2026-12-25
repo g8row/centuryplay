@@ -81,7 +81,7 @@ class AirPlayTileService : TileService() {
             state.capturing -> localized.getString(R.string.connecting)
             else -> localized.getString(R.string.tile_disconnected)
         }
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_speaker)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_airplay_tile)
         tile.updateTile()
     }
 }
